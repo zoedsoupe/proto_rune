@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.0.0](https://github.com/zoedsoupe/proto_rune/compare/v1.1.0...v2.0.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **stream,bot:** unify event streams, simplify bot behaviour, and drop peri
+* **auth:** split oauth, add session store behaviour, and fix session manager
+* **xrpc:** unify client seam and drop lexicons and dsl macros
+* **transport:** replace global application with httpc default and opt-in supervisor
+
+### Documentation
+
+* add 1.x to 2.x migration guide ([bb33e47](https://github.com/zoedsoupe/proto_rune/commit/bb33e47eb08f8cace30370d3021080c2079a0b87))
+* align moduledocs, guides, and exdoc groups with atproto specs ([7a67d86](https://github.com/zoedsoupe/proto_rune/commit/7a67d86e59a3441ec5b5f79461bca6fbd81273ec))
+
+
+### Miscellaneous Chores
+
+* format ([61e9eb0](https://github.com/zoedsoupe/proto_rune/commit/61e9eb00e8a7aeb1f697269885d39e8113c99f2a))
+
+
+### Code Refactoring
+
+* **auth:** split oauth, add session store behaviour, and fix session manager ([17ab09c](https://github.com/zoedsoupe/proto_rune/commit/17ab09cb7f1d00bfbd709e0684aa7a6ff52d0ba7))
+* **domain:** remove peri from repo, extract bsky post, and accept client ([9666280](https://github.com/zoedsoupe/proto_rune/commit/96662809a23220295bd392e94aac0fd5cf313a75))
+* **stream,bot:** unify event streams, simplify bot behaviour, and drop peri ([4df946f](https://github.com/zoedsoupe/proto_rune/commit/4df946feda7e0d2a85f89443457a4038142eccd3))
+* **transport:** replace global application with httpc default and opt-in supervisor ([bc73321](https://github.com/zoedsoupe/proto_rune/commit/bc73321cfdb27e175282b4ddf9f8c2004de8ae0e))
+* **xrpc:** unify client seam and drop lexicons and dsl macros ([ce1f946](https://github.com/zoedsoupe/proto_rune/commit/ce1f9461425eb987304feb4e746f5d3ab42e0157))
+
+
+### Continuous Integration
+
+* update elixir versions ([0941e88](https://github.com/zoedsoupe/proto_rune/commit/0941e88764c89fe00efc499956f2bd6d0fd9fb11))
+
 ## [1.1.0](https://github.com/zoedsoupe/proto_rune/compare/v1.0.0...v1.1.0) (2026-11-18)
 
 
