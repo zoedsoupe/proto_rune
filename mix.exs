@@ -66,7 +66,8 @@ defmodule ProtoRune.MixProject do
       "guides/posting-content.md",
       "guides/bot-development.md",
       "guides/repository-operations.md",
-      "guides/xrpc.md"
+      "guides/xrpc.md",
+      "guides/migration-v2.md"
     ]
 
     cheatsheets = [
