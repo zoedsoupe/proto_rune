@@ -16,7 +16,7 @@ Add ProtoRune to the dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:proto_rune, "~> 1.1.0"} # x-release-please-version
+    {:proto_rune, "~> 2.0.0"} # x-release-please-version
   ]
 end
 ```
