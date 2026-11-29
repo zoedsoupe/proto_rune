@@ -61,10 +61,22 @@ defmodule ProtoRune.Atproto.Identity.SigningKey do
     end
   end
 
-  # Snakelized server documents may carry atom or string keys depending on
-  # whether the atom already existed at conversion time (ProtoRune.Case
-  # interns with String.to_existing_atom/1), so accept both.
-  defp get_key(map, key) when is_map(map), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+  defp get_key(map, key) when is_map(map) do
+    string_key = Atom.to_string(key)
+    camel_key = camelize(string_key)
+
+    cond do
+      Map.has_key?(map, key) -> Map.get(map, key)
+      Map.has_key?(map, camel_key) -> Map.get(map, camel_key)
+      Map.has_key?(map, string_key) -> Map.get(map, string_key)
+      true -> nil
+    end
+  end
+
+  defp camelize(key) do
+    [head | tail] = String.split(key, "_")
+    head <> Enum.map_join(tail, &String.capitalize/1)
+  end
 
   @doc """
   Verifies a raw 64-byte `r || s` ECDSA signature over `message`.
@@ -76,9 +88,12 @@ defmodule ProtoRune.Atproto.Identity.SigningKey do
 
   def verify(_point, _curve, _message, _sig), do: false
 
-  defp atproto_method?(%{id: id}) when is_binary(id), do: String.ends_with?(id, "#atproto")
-  defp atproto_method?(%{"id" => id}) when is_binary(id), do: String.ends_with?(id, "#atproto")
-  defp atproto_method?(_), do: false
+  defp atproto_method?(method) do
+    case get_key(method, :id) do
+      id when is_binary(id) -> String.ends_with?(id, "#atproto")
+      _ -> false
+    end
+  end
 
   defp decode_multibase("z" <> encoded) do
     {:ok, base58_decode(encoded)}
@@ -87,14 +102,16 @@ defmodule ProtoRune.Atproto.Identity.SigningKey do
   defp decode_multibase(_other), do: {:error, :unsupported_multibase}
 
   # Modern Multikey methods carry a multicodec-prefixed compressed point.
-  defp extract_key(%{type: "Multikey"}, bytes), do: split_codec(bytes)
-  defp extract_key(%{"type" => "Multikey"}, bytes), do: split_codec(bytes)
+  defp extract_key(method, bytes) do
+    case get_key(method, :type) do
+      "Multikey" -> split_codec(bytes)
+      type when is_binary(type) -> legacy_key(type, bytes)
+      _ -> {:error, :unsupported_key_type}
+    end
+  end
 
   # Legacy methods carry the uncompressed point itself; the `type` names
   # the curve.
-  defp extract_key(%{type: type}, bytes) when is_binary(type), do: legacy_key(type, bytes)
-  defp extract_key(%{"type" => type}, bytes) when is_binary(type), do: legacy_key(type, bytes)
-  defp extract_key(_method, _bytes), do: {:error, :unsupported_key_type}
 
   defp legacy_key(@legacy_p256, bytes), do: {:ok, bytes, :secp256r1}
   defp legacy_key(@legacy_k256, bytes), do: {:ok, bytes, :secp256k1}

@@ -4,11 +4,8 @@ defmodule ProtoRune.Bsky do
 
   Provides ergonomic wrappers around repository operations and XRPC calls
   for common Bluesky tasks. This module covers the most common verbs; the
-  full generated endpoint coverage lives in the `ProtoRune.Bsky.*`
-  modules (`ProtoRune.Bsky.Feed`, `ProtoRune.Bsky.Actor`,
-  `ProtoRune.Bsky.Graph`, `ProtoRune.Bsky.Notification`,
-  `ProtoRune.Bsky.Chat`, ...), which are public and called as
-  `Module.endpoint(session, %{param: value})`.
+  other XRPC endpoints can be called through `ProtoRune.XRPC.get/3` and
+  `ProtoRune.XRPC.post/3`.
 
   ## Examples
 
@@ -29,19 +26,19 @@ defmodule ProtoRune.Bsky do
       # Get profile
       {:ok, profile} = Bsky.get_profile(session, "bob.bsky.social")
 
-      # Endpoint without a helper: call the generated module directly
-      {:ok, feed} = ProtoRune.Bsky.Feed.get_author_feed(session, %{actor: "bob.bsky.social"})
+      # Endpoint without a helper
+      {:ok, feed} =
+        ProtoRune.XRPC.get(session, "app.bsky.feed.getAuthorFeed",
+          params: %{"actor" => "bob.bsky.social"}
+        )
   """
 
   alias ProtoRune.Atproto.Identity
   alias ProtoRune.Atproto.Repo
-  alias ProtoRune.Bsky.Actor
   alias ProtoRune.Bsky.Embed
-  alias ProtoRune.Bsky.Feed
   alias ProtoRune.Bsky.FeedGen
-  alias ProtoRune.Bsky.Graph
-  alias ProtoRune.Bsky.Notification
   alias ProtoRune.Session
+  alias ProtoRune.XRPC
   alias ProtoRune.XRPC.Error
 
   @type session :: Session.t()
@@ -194,7 +191,7 @@ defmodule ProtoRune.Bsky do
     images
     |> Enum.reduce_while({:ok, []}, fn {data, content_type, alt}, {:ok, acc} ->
       case Repo.upload_blob(session, data, content_type, http: http) do
-        {:ok, %{blob: blob}} -> {:cont, {:ok, [%{alt: alt, image: blob} | acc]}}
+        {:ok, %{"blob" => blob}} -> {:cont, {:ok, [%{alt: alt, image: blob} | acc]}}
         {:error, _} = error -> {:halt, error}
       end
     end)
@@ -205,7 +202,7 @@ defmodule ProtoRune.Bsky do
   end
 
   defp maybe_video_embed(session, {data, content_type, alt}, http) when is_binary(data) and is_binary(content_type) do
-    with {:ok, %{blob: blob}} <- Repo.upload_blob(session, data, content_type, http: http) do
+    with {:ok, %{"blob" => blob}} <- Repo.upload_blob(session, data, content_type, http: http) do
       {:ok, Embed.video(blob, alt: alt)}
     end
   end
@@ -320,7 +317,7 @@ defmodule ProtoRune.Bsky do
   """
   @spec get_profile(session(), String.t()) :: {:ok, map()} | {:error, term()}
   def get_profile(session, actor) when is_binary(actor) do
-    Actor.get_profile(session, %{actor: actor})
+    XRPC.get(session, "app.bsky.actor.getProfile", params: %{"actor" => actor})
   end
 
   @doc """
@@ -333,22 +330,20 @@ defmodule ProtoRune.Bsky do
 
   ## Examples
 
-      {:ok, %{feed: posts, cursor: cursor}} = Bsky.get_timeline(session)
-      {:ok, %{feed: more}} = Bsky.get_timeline(session, cursor: cursor)
+      {:ok, %{"feed" => posts, "cursor" => cursor}} = Bsky.get_timeline(session)
+      {:ok, %{"feed" => more}} = Bsky.get_timeline(session, cursor: cursor)
   """
   @spec get_timeline(session(), keyword()) :: {:ok, map()} | {:error, term()}
   def get_timeline(session, opts \\ []) do
-    params = %{
-      limit: Keyword.get(opts, :limit, 50)
-    }
+    params = %{"limit" => Keyword.get(opts, :limit, 50)}
 
     params =
       case Keyword.get(opts, :cursor) do
         nil -> params
-        cursor -> Map.put(params, :cursor, cursor)
+        cursor -> Map.put(params, "cursor", cursor)
       end
 
-    Feed.get_timeline(session, params)
+    XRPC.get(session, "app.bsky.feed.getTimeline", params: params)
   end
 
   @doc """
@@ -366,12 +361,12 @@ defmodule ProtoRune.Bsky do
   @spec get_post_thread(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def get_post_thread(session, uri, opts \\ []) when is_binary(uri) do
     params = %{
-      uri: uri,
-      depth: Keyword.get(opts, :depth, 6),
-      parent_height: Keyword.get(opts, :parent_height, 80)
+      "uri" => uri,
+      "depth" => Keyword.get(opts, :depth, 6),
+      "parentHeight" => Keyword.get(opts, :parent_height, 80)
     }
 
-    Feed.get_post_thread(session, params)
+    XRPC.get(session, "app.bsky.feed.getPostThread", params: params)
   end
 
   @doc """
@@ -384,7 +379,7 @@ defmodule ProtoRune.Bsky do
   """
   @spec get_posts(session(), [String.t()]) :: {:ok, map()} | {:error, term()}
   def get_posts(session, uris) when is_list(uris) do
-    Feed.get_posts(session, %{uris: uris})
+    XRPC.get(session, "app.bsky.feed.getPosts", params: %{"uris" => uris})
   end
 
   @doc """
@@ -396,7 +391,7 @@ defmodule ProtoRune.Bsky do
   """
   @spec get_profiles(session(), [String.t()]) :: {:ok, map()} | {:error, term()}
   def get_profiles(session, actors) when is_list(actors) do
-    Actor.get_profiles(session, %{actors: actors})
+    XRPC.get(session, "app.bsky.actor.getProfiles", params: %{"actors" => actors})
   end
 
   @doc """
@@ -431,10 +426,10 @@ defmodule ProtoRune.Bsky do
          {:ok, avatar} <- maybe_upload_avatar(session, Keyword.get(updates, :avatar), http) do
       record =
         current
-        |> maybe_update(:display_name, Keyword.get(updates, :display_name))
-        |> maybe_update(:description, Keyword.get(updates, :description))
-        |> maybe_update(:avatar, avatar)
-        |> Map.put(:"$type", "app.bsky.actor.profile")
+        |> maybe_update("displayName", Keyword.get(updates, :display_name))
+        |> maybe_update("description", Keyword.get(updates, :description))
+        |> maybe_update("avatar", avatar)
+        |> Map.put("$type", "app.bsky.actor.profile")
 
       Repo.put_record(
         session,
@@ -468,8 +463,8 @@ defmodule ProtoRune.Bsky do
 
   ## Examples
 
-      {:ok, %{posts: posts}} = Bsky.search_posts(session, "elixir lang")
-      {:ok, %{posts: latest}} = Bsky.search_posts(session, "elixir", sort: :latest)
+      {:ok, %{"posts" => posts}} = Bsky.search_posts(session, "elixir lang")
+      {:ok, %{"posts" => latest}} = Bsky.search_posts(session, "elixir", sort: :latest)
   """
   @spec search_posts(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def search_posts(session, query, opts \\ []) when is_binary(query) do
@@ -480,7 +475,10 @@ defmodule ProtoRune.Bsky do
       |> Map.put(:q, query)
       |> Map.put_new(:limit, 25)
 
-    Feed.search_posts(session, params, http: Keyword.get(opts, :http, []))
+    XRPC.get(session, "app.bsky.feed.searchPosts",
+      params: wire_params(params),
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -493,7 +491,7 @@ defmodule ProtoRune.Bsky do
 
   ## Examples
 
-      {:ok, %{actors: actors}} = Bsky.search_actors(session, "alice")
+      {:ok, %{"actors" => actors}} = Bsky.search_actors(session, "alice")
   """
   @spec search_actors(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def search_actors(session, query, opts \\ []) when is_binary(query) do
@@ -504,7 +502,10 @@ defmodule ProtoRune.Bsky do
       |> Map.put(:q, query)
       |> Map.put_new(:limit, 25)
 
-    Actor.search_actors(session, params, http: Keyword.get(opts, :http, []))
+    XRPC.get(session, "app.bsky.actor.searchActors",
+      params: wire_params(params),
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -553,7 +554,7 @@ defmodule ProtoRune.Bsky do
   """
   @spec mute(session(), String.t()) :: {:ok, map()} | {:error, term()}
   def mute(session, actor) when is_binary(actor) do
-    Graph.mute_actor(session, %{actor: actor})
+    XRPC.post(session, "app.bsky.graph.muteActor", json: %{"actor" => actor})
   end
 
   @doc """
@@ -565,7 +566,7 @@ defmodule ProtoRune.Bsky do
   """
   @spec unmute(session(), String.t()) :: {:ok, map()} | {:error, term()}
   def unmute(session, actor) when is_binary(actor) do
-    Graph.unmute_actor(session, %{actor: actor})
+    XRPC.post(session, "app.bsky.graph.unmuteActor", json: %{"actor" => actor})
   end
 
   @doc """
@@ -624,27 +625,28 @@ defmodule ProtoRune.Bsky do
 
   ## Examples
 
-      {:ok, %{notifications: notifs, cursor: cursor}} = Bsky.list_notifications(session)
+      {:ok, %{"notifications" => notifs, "cursor" => cursor}} = Bsky.list_notifications(session)
   """
   @spec list_notifications(session(), keyword()) :: {:ok, map()} | {:error, term()}
   def list_notifications(session, opts \\ []) do
-    params = %{
-      limit: Keyword.get(opts, :limit, 50)
-    }
+    params = %{"limit" => Keyword.get(opts, :limit, 50)}
 
     params =
       case Keyword.get(opts, :cursor) do
         nil -> params
-        cursor -> Map.put(params, :cursor, cursor)
+        cursor -> Map.put(params, "cursor", cursor)
       end
 
     params =
       case Keyword.get(opts, :seen_at) do
         nil -> params
-        seen_at -> Map.put(params, :seen_at, seen_at)
+        seen_at -> Map.put(params, "seenAt", seen_at)
       end
 
-    Notification.list_notifications(session, params, http: Keyword.get(opts, :http, []))
+    XRPC.get(session, "app.bsky.notification.listNotifications",
+      params: params,
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -685,11 +687,11 @@ defmodule ProtoRune.Bsky do
 
   ## Examples
 
-      {:ok, %{count: unread}} = Bsky.get_unread_count(session)
+      {:ok, %{"count" => unread}} = Bsky.get_unread_count(session)
   """
   @spec get_unread_count(session()) :: {:ok, map()} | {:error, term()}
   def get_unread_count(session) do
-    Notification.get_unread_count(session, %{})
+    XRPC.get(session, "app.bsky.notification.getUnreadCount")
   end
 
   @doc """
@@ -701,9 +703,11 @@ defmodule ProtoRune.Bsky do
   """
   @spec update_seen(session(), DateTime.t()) :: {:ok, map()} | {:error, term()}
   def update_seen(session, seen_at) do
-    Notification.update_seen(session, %{
-      seen_at: DateTime.to_iso8601(seen_at)
-    })
+    XRPC.post(session, "app.bsky.notification.updateSeen",
+      json: %{
+        "seenAt" => DateTime.to_iso8601(seen_at)
+      }
+    )
   end
 
   defp resolve_actor("did:" <> _ = did), do: {:ok, did}
@@ -724,7 +728,7 @@ defmodule ProtoRune.Bsky do
            },
            http: http
          ) do
-      {:ok, %{value: value}} -> {:ok, value}
+      {:ok, %{"value" => value}} -> {:ok, value}
       {:error, %Error{reason: reason}} when reason in [:not_found, :record_not_found] -> {:ok, %{}}
       {:error, _} = error -> error
     end
@@ -733,7 +737,7 @@ defmodule ProtoRune.Bsky do
   defp maybe_upload_avatar(_session, nil, _http), do: {:ok, nil}
 
   defp maybe_upload_avatar(session, {data, content_type}, http) do
-    with {:ok, %{blob: blob}} <- Repo.upload_blob(session, data, content_type, http: http) do
+    with {:ok, %{"blob" => blob}} <- Repo.upload_blob(session, data, content_type, http: http) do
       {:ok, blob}
     end
   end
@@ -757,7 +761,7 @@ defmodule ProtoRune.Bsky do
   # Fetches the parent post, then builds strong refs from the pure reply_refs/3.
   defp build_reply(session, uri, http) do
     with {:ok, {repo, collection, rkey}} <- parse_at_uri(uri),
-         {:ok, %{cid: cid, value: value}} <-
+         {:ok, %{"cid" => cid, "value" => value}} <-
            Repo.get_record(session, %{repo: repo, collection: collection, rkey: rkey}, http: http) do
       {:ok, reply_refs(uri, cid, value)}
     end
@@ -770,7 +774,7 @@ defmodule ProtoRune.Bsky do
 
     root =
       case parent_value do
-        %{reply: %{root: root}} -> root
+        %{"reply" => %{"root" => %{"uri" => uri, "cid" => cid}}} -> %{uri: uri, cid: cid}
         _ -> parent
       end
 
@@ -778,4 +782,8 @@ defmodule ProtoRune.Bsky do
   end
 
   defp parse_at_uri(uri), do: ProtoRune.Atproto.parse_at_uri(uri)
+
+  defp wire_params(params) do
+    Map.new(params, fn {key, value} -> {to_string(key), value} end)
+  end
 end

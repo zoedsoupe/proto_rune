@@ -31,7 +31,7 @@ defmodule ProtoRune.Atproto.RepoTest do
 
       record = %{"$type" => "com.example.thing", "anything" => "goes"}
 
-      assert {:ok, _} =
+      assert {:ok, %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"}} =
                Repo.create_record(
                  @session,
                  %{
@@ -47,9 +47,9 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert auth_header(opts) == "Bearer token123"
 
       body = Keyword.fetch!(opts, :json)
-      assert body[:collection] == "com.example.thing"
-      assert body[:repo] == "did:plc:test"
-      assert body[:record] == %{:"$type" => "com.example.thing", :anything => "goes"}
+      assert body["collection"] == "com.example.thing"
+      assert body["repo"] == "did:plc:test"
+      assert body["record"] == %{"$type" => "com.example.thing", "anything" => "goes"}
     end
 
     test "known bsky NSID validates against the built-in schema and passes through" do
@@ -73,7 +73,7 @@ defmodule ProtoRune.Atproto.RepoTest do
                )
 
       assert_received {:request, :post, _url, opts}
-      assert Keyword.fetch!(opts, :json)[:collection] == "app.bsky.feed.post"
+      assert Keyword.fetch!(opts, :json)["collection"] == "app.bsky.feed.post"
     end
 
     test "atom collection is rejected by the params schema and makes no request" do
@@ -124,7 +124,7 @@ defmodule ProtoRune.Atproto.RepoTest do
                )
 
       assert_received {:request, :post, _url, opts}
-      assert Keyword.fetch!(opts, :json)[:collection] == "com.example.thing"
+      assert Keyword.fetch!(opts, :json)["collection"] == "com.example.thing"
     end
 
     test "schema option returns the Peri error and makes no request on invalid records" do
@@ -180,9 +180,9 @@ defmodule ProtoRune.Atproto.RepoTest do
 
       assert_received {:request, :post, _url, opts}
       body = Keyword.fetch!(opts, :json)
-      assert body[:rkey] == "abc"
-      assert body[:validate] == false
-      assert body[:swapCommit] == "bafyrei123"
+      assert body["rkey"] == "abc"
+      assert body["validate"] == false
+      assert body["swapCommit"] == "bafyrei123"
     end
   end
 
@@ -192,7 +192,7 @@ defmodule ProtoRune.Atproto.RepoTest do
 
       record = %{"$type" => "com.example.thing", "anything" => "goes"}
 
-      assert {:ok, _} =
+      assert {:ok, %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"}} =
                Repo.put_record(
                  @session,
                  %{
@@ -209,9 +209,9 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert auth_header(opts) == "Bearer token123"
 
       body = Keyword.fetch!(opts, :json)
-      assert body[:collection] == "com.example.thing"
-      assert body[:rkey] == "self"
-      assert body[:record] == %{:"$type" => "com.example.thing", :anything => "goes"}
+      assert body["collection"] == "com.example.thing"
+      assert body["rkey"] == "self"
+      assert body["record"] == %{"$type" => "com.example.thing", "anything" => "goes"}
     end
 
     test "atom collection is rejected by the params schema and makes no request" do
@@ -308,8 +308,8 @@ defmodule ProtoRune.Atproto.RepoTest do
 
       assert_received {:request, :post, _url, opts}
       body = Keyword.fetch!(opts, :json)
-      assert body[:swapRecord] == "bafy123"
-      assert body[:swapCommit] == "bafyrei123"
+      assert body["swapRecord"] == "bafy123"
+      assert body["swapCommit"] == "bafyrei123"
     end
   end
 
@@ -317,7 +317,7 @@ defmodule ProtoRune.Atproto.RepoTest do
     test "with session sends the Bearer token" do
       http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"})
 
-      assert {:ok, _} =
+      assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"}} =
                Repo.get_record(
                  @session,
                  %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},
@@ -332,7 +332,7 @@ defmodule ProtoRune.Atproto.RepoTest do
     test "without session sends no authorization header" do
       http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"})
 
-      assert {:ok, _} =
+      assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"}} =
                Repo.get_record(
                  nil,
                  %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},
@@ -349,7 +349,8 @@ defmodule ProtoRune.Atproto.RepoTest do
     test "with session sends the Bearer token" do
       http = stub_json(self(), %{"records" => []})
 
-      assert {:ok, _} = Repo.list_records(@session, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
+      assert {:ok, %{"records" => []}} =
+               Repo.list_records(@session, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
 
       assert_received {:request, :get, _url, opts}
       assert auth_header(opts) == "Bearer token123"
@@ -358,7 +359,8 @@ defmodule ProtoRune.Atproto.RepoTest do
     test "without session sends no authorization header" do
       http = stub_json(self(), %{"records" => []})
 
-      assert {:ok, _} = Repo.list_records(nil, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
+      assert {:ok, %{"records" => []}} =
+               Repo.list_records(nil, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
 
       assert_received {:request, :get, _url, opts}
       assert auth_header(opts) == nil

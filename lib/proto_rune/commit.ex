@@ -60,6 +60,7 @@ defmodule ProtoRune.Commit do
   @spec unsigned_bytes(commit()) :: binary()
   def unsigned_bytes(%{} = commit), do: commit |> Map.delete("sig") |> CBOR.encode()
 
+  defp check_did(did, %{"id" => did}), do: :ok
   defp check_did(did, %{id: did}), do: :ok
   defp check_did(_did, _doc), do: {:error, :did_mismatch}
 end

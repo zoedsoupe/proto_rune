@@ -59,7 +59,7 @@ defmodule ProtoRune.PDSTest do
       json(%{"uri" => "at://#{@did}/app.bsky.feed.post/abc", "cid" => "bafy123"})
     end)
 
-    assert {:ok, %{uri: "at://" <> _}} =
+    assert {:ok, %{"uri" => "at://" <> _}} =
              Repo.create_record(session(url), %{
                repo: @did,
                collection: "app.bsky.feed.post",
@@ -82,10 +82,10 @@ defmodule ProtoRune.PDSTest do
       end
     end)
 
-    assert {:ok, %{records: [%{uri: "at://" <> _}], cursor: "page2"}} =
+    assert {:ok, %{"records" => [%{"uri" => "at://" <> _}], "cursor" => "page2"}} =
              Repo.list_records(session(url), repo: @did, collection: "app.bsky.feed.post")
 
-    assert {:ok, %{records: [%{uri: second}]}} =
+    assert {:ok, %{"records" => [%{"uri" => second}]}} =
              Repo.list_records(session(url), repo: @did, collection: "app.bsky.feed.post", cursor: "page2")
 
     assert second =~ "app.bsky.feed.post/2"

@@ -77,7 +77,6 @@ defmodule ProtoRune.SessionManager do
 
   alias ProtoRune.Atproto.OAuth
   alias ProtoRune.Atproto.OAuth.Session, as: OAuthSession
-  alias ProtoRune.Atproto.Server
   alias ProtoRune.Atproto.Session, as: AppPasswordSession
   alias ProtoRune.HTTPClient.Backoff
   alias ProtoRune.Security
@@ -241,7 +240,12 @@ defmodule ProtoRune.SessionManager do
 
   defp revoke(%AppPasswordSession{} = session, refresh_opts) do
     revoke_with(session, fn ->
-      Server.delete_session(session, %{}, http: Keyword.get(refresh_opts, :http, []))
+      ProtoRune.XRPC.post(
+        Session.service_url(session),
+        "com.atproto.server.deleteSession",
+        headers: [{"authorization", "Bearer #{session.refresh_jwt}"}],
+        http: Keyword.get(refresh_opts, :http, [])
+      )
     end)
   end
 

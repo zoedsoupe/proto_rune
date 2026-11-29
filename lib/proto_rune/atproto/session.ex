@@ -14,8 +14,6 @@ defmodule ProtoRune.Atproto.Session do
 
   @behaviour ProtoRune.Session
 
-  alias ProtoRune.Atproto
-
   @type t :: %__MODULE__{
           access_jwt: String.t(),
           refresh_jwt: String.t(),
@@ -27,7 +25,8 @@ defmodule ProtoRune.Atproto.Session do
           email: String.t() | nil,
           email_auth_factor: boolean() | nil,
           email_confirmed: boolean() | nil,
-          did_doc: map() | nil
+          did_doc: map() | nil,
+          status: String.t() | nil
         }
 
   @fields [
@@ -41,7 +40,8 @@ defmodule ProtoRune.Atproto.Session do
     :email,
     :email_auth_factor,
     :email_confirmed,
-    :did_doc
+    :did_doc,
+    :status
   ]
 
   defstruct @fields
@@ -62,7 +62,13 @@ defmodule ProtoRune.Atproto.Session do
 
   @impl true
   def refresh(%__MODULE__{} = session, opts) do
-    with {:ok, data} <- Atproto.Server.refresh_session(session, opts),
+    with {:ok, data} <-
+           ProtoRune.XRPC.post(
+             service_url(session),
+             "com.atproto.server.refreshSession",
+             headers: [{"authorization", "Bearer #{session.refresh_jwt}"}],
+             http: Keyword.get(opts, :http, [])
+           ),
          {:ok, fresh} <- parse(data) do
       {:ok, %{fresh | service_url: fresh.service_url || session.service_url}}
     end
@@ -84,16 +90,39 @@ defmodule ProtoRune.Atproto.Session do
       })
   """
   def parse(data) when is_map(data) do
-    # Extract service_url from did_doc if present
-    service_url = extract_service_url(data)
+    access_jwt = value(data, :access_jwt, "accessJwt")
+    did_doc = value(data, :did_doc, "didDoc")
 
-    session_data =
-      data
-      |> Map.put(:service_url, service_url)
-      |> Map.put_new(:expires_at, jwt_expiry(data[:access_jwt]))
+    session_data = %{
+      access_jwt: access_jwt,
+      refresh_jwt: value(data, :refresh_jwt, "refreshJwt"),
+      handle: value(data, :handle, "handle"),
+      did: value(data, :did, "did"),
+      service_url: extract_service_url(did_doc),
+      expires_at: value(data, :expires_at, "expiresAt") || jwt_expiry(access_jwt),
+      active: value(data, :active, "active"),
+      email: value(data, :email, "email"),
+      email_auth_factor: value(data, :email_auth_factor, "emailAuthFactor"),
+      email_confirmed: value(data, :email_confirmed, "emailConfirmed"),
+      did_doc: did_doc,
+      status: value(data, :status, "status")
+    }
 
     {:ok, struct(__MODULE__, session_data)}
   end
+
+  defp value(map, atom_key, wire_key) when is_map(map) do
+    snake_key = Atom.to_string(atom_key)
+
+    cond do
+      Map.has_key?(map, atom_key) -> Map.get(map, atom_key)
+      Map.has_key?(map, wire_key) -> Map.get(map, wire_key)
+      Map.has_key?(map, snake_key) -> Map.get(map, snake_key)
+      true -> nil
+    end
+  end
+
+  defp value(_map, _atom_key, _wire_key), do: nil
 
   # The access JWT's `exp` claim, as a unix timestamp. The token is not
   # verified here (it came from the PDS that issued it); a malformed token
@@ -133,11 +162,13 @@ defmodule ProtoRune.Atproto.Session do
     end
   end
 
-  defp extract_service_url(%{did_doc: %{service: services}}) when is_list(services) do
-    # Look for ATProto PDS service endpoint
-    case Enum.find(services, &(&1[:type] == "AtprotoPersonalDataServer")) do
-      %{service_endpoint: url} -> normalize_service_url(url)
-      _ -> nil
+  defp extract_service_url(did_doc) when is_map(did_doc) do
+    with services when is_list(services) <- value(did_doc, :service, "service"),
+         %{} = service <- Enum.find(services, &(value(&1, :type, "type") == "AtprotoPersonalDataServer")),
+         url when is_binary(url) <- value(service, :service_endpoint, "serviceEndpoint") do
+      normalize_service_url(url)
+    else
+      _other -> nil
     end
   end
 

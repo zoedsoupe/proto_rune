@@ -26,7 +26,7 @@ defmodule ProtoRune.BskyTest do
           })
         end)
 
-      assert {:ok, %{posts: [%{uri: "at://did:plc:x/app.bsky.feed.post/1"}], cursor: "next-page"}} =
+      assert {:ok, %{"posts" => [%{"uri" => "at://did:plc:x/app.bsky.feed.post/1"}], "cursor" => "next-page"}} =
                Bsky.search_posts(@session, "elixir lang", http: http)
 
       assert_received {:request, url, opts}
@@ -43,7 +43,7 @@ defmodule ProtoRune.BskyTest do
           ok(%{"posts" => []})
         end)
 
-      assert {:ok, %{posts: []}} =
+      assert {:ok, %{"posts" => []}} =
                Bsky.search_posts(@session, "elixir", sort: :latest, author: "alice.bsky.social", limit: 10, http: http)
 
       assert_received {:request, url}
@@ -78,7 +78,7 @@ defmodule ProtoRune.BskyTest do
           })
         end)
 
-      assert {:ok, %{actors: [%{handle: "alice.bsky.social"}], cursor: "next-page"}} =
+      assert {:ok, %{"actors" => [%{"handle" => "alice.bsky.social"}], "cursor" => "next-page"}} =
                Bsky.search_actors(@session, "alice", http: http)
 
       assert_received {:request, url}
@@ -94,7 +94,7 @@ defmodule ProtoRune.BskyTest do
           ok(%{"actors" => []})
         end)
 
-      assert {:ok, %{actors: []}} = Bsky.search_actors(@session, "alice", limit: 5, cursor: "abc", http: http)
+      assert {:ok, %{"actors" => []}} = Bsky.search_actors(@session, "alice", limit: 5, cursor: "abc", http: http)
 
       assert_received {:request, url}
       assert url =~ "limit=5"
@@ -124,7 +124,7 @@ defmodule ProtoRune.BskyTest do
             ok(%{"uri" => "at://did:plc:test/app.bsky.actor.profile/self", "cid" => "cid2"})
         end)
 
-      assert {:ok, %{cid: "cid2"}} = Bsky.update_profile(@session, display_name: "New Name", http: http)
+      assert {:ok, %{"cid" => "cid2"}} = Bsky.update_profile(@session, display_name: "New Name", http: http)
 
       assert_received {:request, :get, get_url}
       assert get_url =~ "com.atproto.repo.getRecord"
@@ -135,12 +135,12 @@ defmodule ProtoRune.BskyTest do
       assert post_url =~ "com.atproto.repo.putRecord"
 
       body = opts[:json]
-      assert body[:repo] == "did:plc:test"
-      assert body[:collection] == "app.bsky.actor.profile"
-      assert body[:rkey] == "self"
-      assert body[:record][:"$type"] == "app.bsky.actor.profile"
-      assert body[:record][:displayName] == "New Name"
-      assert body[:record][:description] == "old bio"
+      assert body["repo"] == "did:plc:test"
+      assert body["collection"] == "app.bsky.actor.profile"
+      assert body["rkey"] == "self"
+      assert body["record"]["$type"] == "app.bsky.actor.profile"
+      assert body["record"]["displayName"] == "New Name"
+      assert body["record"]["description"] == "old bio"
     end
 
     test "uploads the avatar blob before writing the record" do
@@ -170,7 +170,7 @@ defmodule ProtoRune.BskyTest do
             end
         end)
 
-      assert {:ok, %{cid: "cid2"}} =
+      assert {:ok, %{"cid" => "cid2"}} =
                Bsky.update_profile(@session, avatar: {<<1, 2, 3>>, "image/png"}, http: http)
 
       assert_received {:request, :post, upload_url, upload_opts}
@@ -181,8 +181,8 @@ defmodule ProtoRune.BskyTest do
 
       assert_received {:request, :post, put_url, put_opts}
       assert put_url =~ "com.atproto.repo.putRecord"
-      assert put_opts[:json][:record][:avatar][:ref][:"$link"] == "bafkreid"
-      assert put_opts[:json][:record][:avatar][:mimeType] == "image/png"
+      assert put_opts[:json]["record"]["avatar"]["ref"]["$link"] == "bafkreid"
+      assert put_opts[:json]["record"]["avatar"]["mimeType"] == "image/png"
     end
 
     test "starts from an empty record when no profile exists yet" do
@@ -200,12 +200,12 @@ defmodule ProtoRune.BskyTest do
             ok(%{"uri" => "at://did:plc:test/app.bsky.actor.profile/self", "cid" => "cid1"})
         end)
 
-      assert {:ok, %{cid: "cid1"}} = Bsky.update_profile(@session, description: "hello", http: http)
+      assert {:ok, %{"cid" => "cid1"}} = Bsky.update_profile(@session, description: "hello", http: http)
 
       assert_received {:request, :post, _url, opts}
-      assert opts[:json][:record][:"$type"] == "app.bsky.actor.profile"
-      assert opts[:json][:record][:description] == "hello"
-      refute Map.has_key?(opts[:json][:record], :displayName)
+      assert opts[:json]["record"]["$type"] == "app.bsky.actor.profile"
+      assert opts[:json]["record"]["description"] == "hello"
+      refute Map.has_key?(opts[:json]["record"], "displayName")
     end
 
     test "propagates errors from fetching the current profile" do

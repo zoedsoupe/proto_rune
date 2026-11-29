@@ -25,7 +25,6 @@ defmodule ProtoRune do
   """
 
   alias ProtoRune.Atproto.Identity
-  alias ProtoRune.Atproto.Server
   alias ProtoRune.Atproto.Session, as: AtprotoSession
   alias ProtoRune.Session
 
@@ -38,6 +37,9 @@ defmodule ProtoRune do
   @type did :: String.t()
   @type error :: {:error, term()}
 
+  defdelegate child_spec(opts), to: ProtoRune.Supervisor
+  defdelegate start_link(opts \\ []), to: ProtoRune.Supervisor
+
   @doc """
   Authenticates with AT Protocol and creates a session.
 
@@ -46,7 +48,7 @@ defmodule ProtoRune do
   - `identifier` - Handle (e.g., "alice.bsky.social") or email
   - `password` - App password (NOT your main account password)
   - `opts` - Optional keyword list:
-    - `:service` - Service URL (default: "https://bsky.social")
+    - `:service` or `:service_url` - Service URL (default: "https://bsky.social")
 
   ## Returns
 
@@ -66,18 +68,19 @@ defmodule ProtoRune do
   @spec login(user_identifier(), user_password(), keyword()) :: {:ok, session()} | error()
   def login(identifier, password, opts \\ []) when is_binary(identifier) and is_binary(password) do
     base_url =
-      opts
-      |> Keyword.get(:service, "https://bsky.social")
-      |> AtprotoSession.normalize_service_url()
+      AtprotoSession.normalize_service_url(
+        Keyword.get(opts, :service_url) || Keyword.get(opts, :service, "https://bsky.social")
+      )
 
     with {:ok, data} <-
-           ProtoRune.XRPC.procedure(
+           ProtoRune.XRPC.post(
+             base_url,
              "com.atproto.server.createSession",
-             nil,
-             %{identifier: identifier, password: password},
-             %{identifier: {:required, :string}, password: {:required, :string}},
-             base_url: base_url,
-             http: Keyword.get(opts, :http, [])
+             json: %{identifier: identifier, password: password},
+             http: Keyword.get(opts, :http, []),
+             instance: Keyword.get(opts, :instance),
+             handler: Keyword.get(opts, :handler),
+             proxy: Keyword.get(opts, :proxy)
            ),
          {:ok, session} <- AtprotoSession.parse(data) do
       {:ok, %{session | service_url: session.service_url || base_url}}
@@ -109,7 +112,7 @@ defmodule ProtoRune do
   """
   @spec get_session(session()) :: {:ok, map()} | error()
   def get_session(session) do
-    Server.get_session(session)
+    ProtoRune.XRPC.get(session, "com.atproto.server.getSession")
   end
 
   @doc """
@@ -170,7 +173,7 @@ defmodule ProtoRune do
 
   ## Examples
 
-      fetch = fn params -> ProtoRune.Bsky.Feed.get_author_feed(session, params) end
+      fetch = fn params -> ProtoRune.XRPC.get(session, "app.bsky.feed.getAuthorFeed", params: params) end
 
       fetch
       |> ProtoRune.paginate(%{actor: "alice.bsky.social"}, :feed)

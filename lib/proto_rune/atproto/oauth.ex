@@ -267,17 +267,40 @@ defmodule ProtoRune.Atproto.OAuth do
   end
 
   defp resolve_pds(did, http) do
-    with {:ok, doc} <- Identity.resolve_did(did, http: http) do
-      # Note: Identity returns DID documents normalized by Case.snakelize_enum/1,
-      # where nested maps become keyword lists. Key access works for both.
-      doc
-      |> Map.get(:service, [])
-      |> Enum.find(fn service -> service[:type] == "AtprotoPersonalDataServer" end)
-      |> case do
-        nil -> {:error, :pds_not_found}
-        service -> pds_endpoint(service[:service_endpoint])
-      end
+    with {:ok, doc} <- Identity.resolve_did(did, http: http),
+         :ok <- verify_did_match(doc, did) do
+      extract_pds_service(doc)
     end
+  end
+
+  defp verify_did_match(doc, did) do
+    if did_document_value(doc, "id", :id) == did, do: :ok, else: {:error, :did_mismatch}
+  end
+
+  defp extract_pds_service(doc) do
+    doc
+    |> did_document_value("service", :service)
+    |> List.wrap()
+    |> Enum.find(&(did_document_value(&1, "type", :type) == "AtprotoPersonalDataServer"))
+    |> case do
+      nil ->
+        {:error, :pds_not_found}
+
+      service ->
+        endpoint =
+          did_document_value(service, "serviceEndpoint", :serviceEndpoint) ||
+            did_document_value(service, "service_endpoint", :service_endpoint)
+
+        pds_endpoint(endpoint)
+    end
+  end
+
+  defp did_document_value(document, string_key, atom_key) when is_map(document) do
+    Map.get(document, string_key) || Map.get(document, atom_key)
+  end
+
+  defp did_document_value(document, _string_key, atom_key) when is_list(document) do
+    Keyword.get(document, atom_key)
   end
 
   defp pds_endpoint(url) when is_binary(url), do: {:ok, url}

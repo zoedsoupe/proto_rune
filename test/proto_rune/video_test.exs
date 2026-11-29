@@ -33,11 +33,14 @@ defmodule ProtoRune.Bsky.VideoTest do
 
   describe "upload_video/4" do
     test "posts the raw mp4 to the video service", %{http: http} do
-      assert {:ok, %{job_status: %{job_id: "job1", did: "did:plc:test", state: "JOB_STATE_ENQUEUED"}}} =
+      assert {:ok, %{"jobStatus" => %{"jobId" => "job1", "did" => "did:plc:test", "state" => "JOB_STATE_ENQUEUED"}}} =
                Video.upload_video(@session, "mp4 bytes", "video/mp4", http: http)
 
       assert_received {:request, :post, url, opts}
-      assert url == "https://video.bsky.app/xrpc/app.bsky.video.uploadVideo"
+      uri = URI.parse(url)
+      assert uri.path == "/xrpc/app.bsky.video.uploadVideo"
+      assert uri.host == "video.bsky.app"
+      assert URI.decode_query(uri.query) == %{"did" => "did:plc:test", "name" => "video.mp4"}
       assert opts[:body] == "mp4 bytes"
       assert {"content-type", "video/mp4"} in opts[:headers]
       assert {"authorization", "Bearer token123"} in opts[:headers]

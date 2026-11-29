@@ -88,7 +88,6 @@ defmodule ProtoRune.Bot.Poller do
 
   alias ProtoRune.Atproto
   alias ProtoRune.Bot.Poller.State
-  alias ProtoRune.Bsky
   alias ProtoRune.HTTPClient.Backoff
   alias ProtoRune.XRPC
 
@@ -149,7 +148,7 @@ defmodule ProtoRune.Bot.Poller do
   end
 
   defp do_poll(%State{} = state) do
-    case Bsky.Notification.list_notifications(state.session, %{}, http: state.http) do
+    case XRPC.get(state.session, "app.bsky.notification.listNotifications", http: state.http) do
       {:ok, data} -> handle_notifications(state, data)
       {:error, %XRPC.Error{reason: :rate_limited, retry_after: retry_after}} -> handle_rate_limited(state, retry_after)
       {:error, reason} -> handle_error(state, reason)
@@ -157,7 +156,7 @@ defmodule ProtoRune.Bot.Poller do
   end
 
   # Each cycle outcome schedules the next poll exactly once; rate limits inside handle_rate_limited/2.
-  defp handle_notifications(%State{} = state, %{notifications: []}) do
+  defp handle_notifications(%State{} = state, %{"notifications" => []}) do
     schedule_polling(state)
     {:ok, %{state | attempt: 0}}
   end
@@ -165,7 +164,7 @@ defmodule ProtoRune.Bot.Poller do
   defp handle_notifications(%State{} = state, data) do
     last_seen = state.last_seen || state.process_from
 
-    data[:notifications]
+    data["notifications"]
     |> Enum.filter(&after_last_seen?(&1, last_seen))
     |> Enum.each(fn notification ->
       Task.start(fn ->
@@ -180,12 +179,12 @@ defmodule ProtoRune.Bot.Poller do
 
   # Notifications arrive newest-first; the first one marks the new watermark.
   defp newest_indexed_at(data) do
-    {:ok, indexed_at} = NaiveDateTime.from_iso8601(List.first(data[:notifications])[:indexed_at])
+    {:ok, indexed_at} = NaiveDateTime.from_iso8601(List.first(data["notifications"])["indexedAt"])
     indexed_at
   end
 
   defp after_last_seen?(notification, last_seen) do
-    case NaiveDateTime.from_iso8601(notification[:indexed_at]) do
+    case NaiveDateTime.from_iso8601(notification["indexedAt"]) do
       {:ok, indexed_at} -> NaiveDateTime.after?(indexed_at, last_seen)
       _other -> false
     end
@@ -222,35 +221,47 @@ defmodule ProtoRune.Bot.Poller do
     {:ok, state}
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "reply", uri: uri}) do
+  defp dispatch_notification(%State{} = state, %{"reason" => "reply", "uri" => uri}) do
     # credo:disable-for-next-line Credo.Check.Design.TagTODO
     # TODO ignore replies that aren't to the bot
-    case Bsky.Feed.get_post_thread(state.session, %{uri: uri}, http: state.http) do
+    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
+           params: %{"uri" => uri},
+           http: state.http
+         ) do
       {:ok, data} -> send(state.server_pid, {:handle_event, :reply, data})
       {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "quote", uri: uri}) do
-    case Bsky.Feed.get_post_thread(state.session, %{uri: uri}, http: state.http) do
+  defp dispatch_notification(%State{} = state, %{"reason" => "quote", "uri" => uri}) do
+    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
+           params: %{"uri" => uri},
+           http: state.http
+         ) do
       {:ok, data} -> send(state.server_pid, {:handle_event, :quote, data})
       {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "mention", uri: uri}) do
-    case Bsky.Feed.get_post_thread(state.session, %{uri: uri}, http: state.http) do
+  defp dispatch_notification(%State{} = state, %{"reason" => "mention", "uri" => uri}) do
+    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
+           params: %{"uri" => uri},
+           http: state.http
+         ) do
       {:ok, data} -> send(state.server_pid, {:handle_event, :mention, data})
       {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "repost"} = notf) do
-    case Bsky.Feed.get_post_thread(state.session, %{uri: notf.reason_subject}, http: state.http) do
+  defp dispatch_notification(%State{} = state, %{"reason" => "repost"} = notf) do
+    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
+           params: %{"uri" => notf["reasonSubject"]},
+           http: state.http
+         ) do
       {:ok, data} ->
         send(
           state.server_pid,
-          {:handle_event, :repost, %{user: notf.author, post: data, uri: notf.uri}}
+          {:handle_event, :repost, %{user: notf["author"], post: data, uri: notf["uri"]}}
         )
 
       {:error, reason} ->
@@ -258,14 +269,19 @@ defmodule ProtoRune.Bot.Poller do
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "like", reason_subject: reason_subject} = notf) do
+  defp dispatch_notification(%State{} = state, %{"reason" => "like"} = notf) do
+    reason_subject = notf["reasonSubject"]
+
     with {:ok, {_repo, collection, _rkey}} <- Atproto.parse_at_uri(reason_subject),
          true <- collection == "app.bsky.feed.post" do
-      case Bsky.Feed.get_post_thread(state.session, %{uri: reason_subject}, http: state.http) do
+      case XRPC.get(state.session, "app.bsky.feed.getPostThread",
+             params: %{"uri" => reason_subject},
+             http: state.http
+           ) do
         {:ok, data} ->
           send(
             state.server_pid,
-            {:handle_event, :like, %{uri: notf.uri, user: notf.author, subject: data}}
+            {:handle_event, :like, %{uri: notf["uri"], user: notf["author"], subject: data}}
           )
 
         {:error, reason} ->
@@ -274,11 +290,11 @@ defmodule ProtoRune.Bot.Poller do
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{reason: "follow"} = notf) do
-    send(state.server_pid, {:handle_event, :follow, %{user: notf.author, uri: notf.uri}})
+  defp dispatch_notification(%State{} = state, %{"reason" => "follow"} = notf) do
+    send(state.server_pid, {:handle_event, :follow, %{user: notf["author"], uri: notf["uri"]}})
   end
 
-  defp dispatch_notification(_state, %{reason: reason}) do
+  defp dispatch_notification(_state, %{"reason" => reason}) do
     Logger.warning("[#{__MODULE__}] ==> Unhandled notification reason: #{inspect(reason)}")
   end
 

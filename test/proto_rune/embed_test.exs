@@ -110,7 +110,11 @@ defmodule ProtoRune.Bsky.EmbedTest do
       assert {:ok, _} = Bsky.post(@session, "read this", embed: embed, http: http)
 
       assert_received {:request, :post, _url, opts}
-      assert opts[:json][:record][:embed] == embed
+
+      assert opts[:json]["record"]["embed"] == %{
+               "$type" => "app.bsky.embed.external",
+               "external" => %{"uri" => "https://x.test", "title" => "Title", "description" => "Desc"}
+             }
     end
 
     test "uploads :images and attaches an images embed", %{http: http} do
@@ -121,10 +125,10 @@ defmodule ProtoRune.Bsky.EmbedTest do
       assert upload_opts[:body] == "png"
 
       assert_received {:request, :post, _url, opts}
-      embed = opts[:json][:record][:embed]
-      assert embed[:"$type"] == "app.bsky.embed.images"
+      embed = opts[:json]["record"]["embed"]
+      assert embed["$type"] == "app.bsky.embed.images"
       # the captured body is the camelized wire form
-      assert [%{alt: "a cat", image: %{mimeType: "image/png"}}] = embed[:images]
+      assert [%{"alt" => "a cat", "image" => %{"mimeType" => "image/png"}}] = embed["images"]
     end
 
     test "wraps a quote and :images into recordWithMedia", %{http: http} do
@@ -136,10 +140,15 @@ defmodule ProtoRune.Bsky.EmbedTest do
       assert upload_url =~ "uploadBlob"
 
       assert_received {:request, :post, _url, opts}
-      embed = opts[:json][:record][:embed]
-      assert embed[:"$type"] == "app.bsky.embed.recordWithMedia"
-      assert embed[:record] == quote
-      assert embed[:media][:"$type"] == "app.bsky.embed.images"
+      embed = opts[:json]["record"]["embed"]
+      assert embed["$type"] == "app.bsky.embed.recordWithMedia"
+
+      assert embed["record"] == %{
+               "$type" => "app.bsky.embed.record",
+               "record" => %{"uri" => "at://did:plc:x/app.bsky.feed.post/1", "cid" => "cid1"}
+             }
+
+      assert embed["media"]["$type"] == "app.bsky.embed.images"
     end
 
     test "refuses :images combined with a non-record embed", %{http: http} do

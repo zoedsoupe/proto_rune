@@ -9,21 +9,6 @@ defmodule ProtoRune.TestCase do
   end
 
   @doc """
-  Sets a `:proto_rune` application env key, restoring the previous value on test exit.
-  """
-  def put_env(key, value) do
-    previous = Application.get_env(:proto_rune, key)
-
-    ExUnit.Callbacks.on_exit(fn ->
-      if is_nil(previous),
-        do: Application.delete_env(:proto_rune, key),
-        else: Application.put_env(:proto_rune, key, previous)
-    end)
-
-    Application.put_env(:proto_rune, key, value)
-  end
-
-  @doc """
   Builds `:http` options routing requests through `ProtoRune.FakeAdapter`
   with the given `fn method, url, opts -> response` handler, retries
   disabled. Pass as the `:http` option of any API call:

@@ -25,7 +25,7 @@ defmodule ProtoRune.Atproto.SyncTest do
 
       http = stub(self(), %{status: 200, body: body, headers: [{"content-type", "application/json"}]})
 
-      assert {:ok, %{did: "did:plc:abc123", handle_is_correct: true}} =
+      assert {:ok, %{"did" => "did:plc:abc123", "handleIsCorrect" => true}} =
                Sync.describe_repo("https://pds.test", "alice.test", http: http)
 
       assert_received {:request, :get, url, opts}
@@ -36,7 +36,7 @@ defmodule ProtoRune.Atproto.SyncTest do
     test "accepts an /xrpc-suffixed PDS URL" do
       http = stub(self(), %{status: 200, body: JSON.encode!(%{"did" => "did:plc:abc123"})})
 
-      assert {:ok, %{did: "did:plc:abc123"}} =
+      assert {:ok, %{"did" => "did:plc:abc123"}} =
                Sync.describe_repo("https://pds.test/xrpc", "did:plc:abc123", http: http)
 
       assert_received {:request, :get, url, _opts}

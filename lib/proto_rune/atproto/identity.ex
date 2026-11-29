@@ -14,9 +14,6 @@ defmodule ProtoRune.Atproto.Identity do
   alias ProtoRune.Atproto.Identity.HandleResolver
   alias ProtoRune.Atproto.Identity.SigningKey
   alias ProtoRune.Atproto.Session
-  alias ProtoRune.Config
-  alias ProtoRune.XRPC.Client
-  alias ProtoRune.XRPC.Query
 
   # Constants for timeouts and retries
   @dns_timeout to_timeout(second: 5)
@@ -167,16 +164,18 @@ defmodule ProtoRune.Atproto.Identity do
     if valid_handle?(handle) do
       base_url =
         case pds_url do
-          nil -> Config.default_base_url()
+          nil -> "https://bsky.social/xrpc"
           url when is_binary(url) -> Session.normalize_service_url(url)
         end
 
-      "com.atproto.identity.resolveHandle"
-      |> Query.new(base_url: base_url)
-      |> Query.put_param(:handle, handle)
-      |> Client.execute(http: Keyword.get(opts, :http, []))
+      base_url
+      |> ProtoRune.XRPC.get(
+        "com.atproto.identity.resolveHandle",
+        params: %{handle: handle},
+        http: Keyword.get(opts, :http, [])
+      )
       |> case do
-        {:ok, %{did: did}} -> {:ok, did}
+        {:ok, %{"did" => did}} -> {:ok, did}
         {:error, reason} -> {:error, reason}
       end
     else
@@ -234,7 +233,9 @@ defmodule ProtoRune.Atproto.Identity do
   end
 
   defp verify_handle_binding(doc, handle) do
-    if Enum.any?(doc.also_known_as, &(&1 == "at://#{handle}")) do
+    also_known_as = Map.get(doc, "alsoKnownAs", Map.get(doc, :also_known_as, [])) || []
+
+    if Enum.any?(also_known_as, &(&1 == "at://#{handle}")) do
       :ok
     else
       {:error, :invalid_binding}

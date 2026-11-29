@@ -50,10 +50,10 @@ defmodule ProtoRune.XRPC.Error do
   # Known lexicon names resolve to atoms, anything else stays a string.
   defp reason(%{"error" => name}, _status) when is_binary(name) do
     name
-    |> ProtoRune.Case.snakelize()
+    |> Macro.underscore()
     |> String.to_existing_atom()
   rescue
-    ArgumentError -> ProtoRune.Case.snakelize(name)
+    ArgumentError -> Macro.underscore(name)
   end
 
   defp reason(_body, 401), do: :unauthorized

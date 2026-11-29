@@ -64,8 +64,12 @@ defmodule ProtoRune.Atproto.Identity.DIDResolverTest do
         end)
 
       assert {:ok, doc} = DIDResolver.resolve_plc(@did, retry_count: 0, http: http)
-      assert doc.id == @did
-      assert [%{service_endpoint: "https://pds.test"}] = doc.service
+
+      assert %{
+               "id" => @did,
+               "verificationMethod" => [%{"id" => @did <> "#atproto"}],
+               "service" => [%{"serviceEndpoint" => "https://pds.test"}]
+             } = doc
     end
 
     test "accepts a did:web document whose id matches the resolved DID" do
@@ -75,7 +79,7 @@ defmodule ProtoRune.Atproto.Identity.DIDResolverTest do
         end)
 
       assert {:ok, doc} = DIDResolver.resolve_web("did:web:alice.test", retry_count: 0, http: http)
-      assert doc.id == "did:web:alice.test"
+      assert doc["id"] == "did:web:alice.test"
     end
   end
 end

@@ -30,8 +30,7 @@ defmodule ProtoRune.MixProject do
   # Run "mix help compile.app" to learn about applications.
   def application do
     [
-      extra_applications: [:logger],
-      mod: {ProtoRune.Application, []}
+      extra_applications: [:logger, :inets, :ssl]
     ]
   end
 
@@ -39,7 +38,7 @@ defmodule ProtoRune.MixProject do
   defp deps do
     [
       {:peri, "~> 0.11"},
-      {:finch, "~> 0.24"},
+      {:finch, "~> 0.24", optional: true},
       {:mint_web_socket, "~> 1.0"},
       {:telemetry, "~> 1.4"},
       {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
@@ -58,7 +57,7 @@ defmodule ProtoRune.MixProject do
         "GitHub" => @source_url,
         "Docs" => "https://hexdocs.pm/proto_rune"
       },
-      files: ~w[lib priv/lexicons guides mix.exs README.md LICENSE]
+      files: ~w[lib guides mix.exs README.md LICENSE]
     }
   end
 

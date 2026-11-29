@@ -79,7 +79,7 @@ defmodule ProtoRune.SessionTest do
           {:ok, %{status: 200, body: %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"}}}
         end)
 
-      assert {:ok, _} =
+      assert {:ok, %{"uri" => _}} =
                Repo.get_record(
                  session,
                  %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},
@@ -123,7 +123,7 @@ defmodule ProtoRune.SessionTest do
           end
         end)
 
-      assert {:ok, %{uri: _}} =
+      assert {:ok, %{"uri" => _}} =
                Repo.get_record(
                  session,
                  %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},

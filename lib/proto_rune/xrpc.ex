@@ -1,94 +1,122 @@
 defmodule ProtoRune.XRPC do
   @moduledoc """
-  Runtime entry points for executing XRPC queries and procedures.
-
-  The `ProtoRune.XRPC.DSL` macros generate thin wrappers around the two
-  functions in this module, so cross-cutting behaviour (base URL
-  resolution, auth header negotiation, DPoP nonce retries) lives in
-  exactly one place.
-
-  Both functions accept an optional session: any struct implementing the
-  `ProtoRune.Session` behaviour. With a session the request is
-  authenticated (and retried once on a DPoP nonce challenge); without one
-  the request is anonymous.
-
-  ## Options
-
-    * `:base_url` - overrides the XRPC base URL. Resolution order:
-      this option, then the session's `service_url`, then the
-      `:base_url` application env, then `"https://bsky.social/xrpc"`.
-    * `:http` - options forwarded to `ProtoRune.HTTPClient.request/3`
-      (`:adapter`, `:retry`, `:rate_limit`, ...).
+  Unified runtime entry points for executing XRPC requests.
   """
 
-  alias ProtoRune.Config
+  alias ProtoRune.Client
+  alias ProtoRune.HTTPClient
   alias ProtoRune.Session
-  alias ProtoRune.XRPC.Client
-  alias ProtoRune.XRPC.Procedure
-  alias ProtoRune.XRPC.Query
+  alias ProtoRune.XRPC.Error
 
-  @doc """
-  Executes a query (HTTP GET) against `method`.
+  def get(client_or_session, nsid, opts \\ []) do
+    client = client_for(client_or_session, opts)
+    url = client |> Client.xrpc_url(nsid) |> append_params(Keyword.get(opts, :params))
 
-  `params` is a map or keyword list of query parameters, validated
-  against `schema` (a Peri schema) when one is given. Pass `nil` as
-  `session` for an anonymous call.
-  """
-  @spec query(String.t(), Session.t() | nil, map() | keyword(), term(), keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def query(method, session, params, schema, opts \\ []) do
-    base_url = base_url(session, opts)
-    url = Path.join(base_url, method)
+    execute(client, :get, url, nil, false, opts)
+  end
 
+  def post(client_or_session, nsid, opts \\ []) do
+    client = client_for(client_or_session, opts)
+    url = client |> Client.xrpc_url(nsid) |> append_params(Keyword.get(opts, :params))
+    {body, raw_body?, content_type} = post_body(opts)
+
+    execute(client, :post, url, body, raw_body?, opts, content_type)
+  end
+
+  defp client_for(client_or_session, opts) do
+    client_opts =
+      case Keyword.fetch(opts, :base_url) do
+        {:ok, base_url} -> Keyword.put(opts, :service, base_url)
+        :error -> opts
+      end
+
+    Client.new(client_or_session, client_opts)
+  end
+
+  defp append_params(url, nil), do: url
+
+  defp append_params(url, params) do
     query =
-      case schema do
-        nil -> Query.new(method, base_url: base_url)
-        schema -> Query.new(method, from: schema, base_url: base_url)
-      end
+      params
+      |> Enum.flat_map(&query_pairs/1)
+      |> URI.encode_query()
 
-    with {:ok, query} <- add_params(query, params),
-         {:ok, headers, session} <- authorization_headers(session, "GET", url) do
-      Client.execute(%{query | headers: Map.merge(query.headers, headers)}, exec_opts(session, opts))
+    if query == "", do: url, else: url <> "?" <> query
+  end
+
+  defp query_pairs({_key, nil}), do: []
+
+  defp query_pairs({key, values}) when is_list(values) do
+    Enum.flat_map(values, fn
+      nil -> []
+      value -> [{to_string(key), to_string(value)}]
+    end)
+  end
+
+  defp query_pairs({key, value}), do: [{to_string(key), to_string(value)}]
+
+  defp post_body(opts) do
+    cond do
+      Keyword.has_key?(opts, :body) and is_binary(opts[:body]) ->
+        {opts[:body], true, Keyword.get(opts, :content_type)}
+
+      Keyword.has_key?(opts, :json) ->
+        {opts[:json], false, nil}
+
+      Keyword.has_key?(opts, :body) ->
+        {opts[:body], false, nil}
+
+      true ->
+        {nil, false, nil}
     end
   end
 
-  @doc """
-  Executes a procedure (HTTP POST) against `method`.
+  defp execute(client, method, url, body, raw_body?, opts, content_type \\ nil) do
+    request_headers = headers_from_opts(opts)
+    request_headers = put_content_type(request_headers, content_type)
+    request_headers = put_proxy(request_headers, client.proxy)
+    method_name = if method == :get, do: "GET", else: "POST"
 
-  `params` is the JSON body as a map or keyword list, validated against
-  `schema` when one is given. Pass `nil` as `session` for an anonymous
-  call.
-  """
-  @spec procedure(String.t(), Session.t() | nil, map() | keyword(), term(), keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def procedure(method, session, params, schema, opts \\ []) do
-    base_url = base_url(session, opts)
-    url = Path.join(base_url, method)
+    with {:ok, auth_headers, session} <- authorization_headers(client.session, method_name, url) do
+      headers = Map.merge(request_headers, normalize_headers(auth_headers))
 
-    proc =
-      case schema do
-        nil -> Procedure.new(method, base_url: base_url)
-        schema -> Procedure.new(method, from: schema, base_url: base_url)
-      end
+      request_map = %{
+        method: method,
+        url: url,
+        headers: Map.to_list(headers),
+        body: body,
+        raw_body?: raw_body?,
+        http_opts: Keyword.get(opts, :http, [])
+      }
 
-    with {:ok, proc} <- put_body(proc, params),
-         {:ok, headers, session} <- authorization_headers(session, "POST", url) do
-      Client.execute(%{proc | headers: Map.merge(proc.headers, headers)}, exec_opts(session, opts))
+      request_map
+      |> run_with_nonce_retry(client, headers, session, method_name, url)
+      |> parse_http(Keyword.get(opts, :response, :auto))
     end
   end
 
-  @doc false
-  def base_url(session, opts \\ []) do
-    Keyword.get(opts, :base_url) ||
-      (session && Session.service_url(session)) ||
-      Config.default_base_url()
+  defp headers_from_opts(opts) do
+    opts
+    |> Keyword.get(:headers, [])
+    |> normalize_headers()
   end
 
-  defp add_params(%Query{parser: nil} = query, params), do: {:ok, %{query | params: Map.new(params)}}
-  defp add_params(%Query{} = query, params), do: Query.add_params(query, params)
+  defp normalize_headers(headers) when is_map(headers) do
+    Map.new(headers, fn {key, value} -> {to_string(key), value} end)
+  end
 
-  defp put_body(%Procedure{parser: nil} = proc, params), do: {:ok, %{proc | body: Map.new(params)}}
-  defp put_body(%Procedure{} = proc, params), do: Procedure.put_body(proc, params)
+  defp normalize_headers(headers) when is_list(headers) do
+    Map.new(headers, fn {key, value} -> {to_string(key), value} end)
+  end
+
+  defp put_content_type(headers, nil), do: headers
+
+  defp put_content_type(headers, content_type) do
+    Map.put(headers, "content-type", content_type)
+  end
+
+  defp put_proxy(headers, nil), do: headers
+  defp put_proxy(headers, proxy), do: Map.put(headers, "atproto-proxy", proxy)
 
   defp authorization_headers(nil, _method, _url), do: {:ok, %{}, nil}
 
@@ -96,30 +124,110 @@ defmodule ProtoRune.XRPC do
     Session.authorization_headers(session, method, url)
   end
 
-  defp session_opt(nil), do: []
-  defp session_opt(session), do: [session: session]
+  defp run_with_nonce_retry(request_map, client, headers, session, method, url) do
+    case Client.request(client, request_map) do
+      {:ok, %{status: 401} = response} = result ->
+        retry_with_nonce(response, result, request_map, client, headers, session, method, url)
 
-  defp exec_opts(session, opts), do: [{:http, Keyword.get(opts, :http, [])} | session_opt(session)]
+      result ->
+        result
+    end
+  end
 
-  @doc """
-  Lazily paginates a cursor-based endpoint into a stream of items.
+  defp retry_with_nonce(response, result, request_map, client, headers, session, method, url) do
+    with %{"error" => "use_dpop_nonce"} <- decode_error_body(Map.get(response, :body)),
+         nonce when is_binary(nonce) <-
+           HTTPClient.get_header(Map.get(response, :headers), "dpop-nonce"),
+         %ProtoRune.Atproto.OAuth.Session{} = session <- session,
+         session = %{session | dpop_nonce: nonce},
+         {:ok, auth_headers, _session} <- Session.authorization_headers(session, method, url) do
+      retry_headers =
+        headers
+        |> Map.merge(normalize_headers(auth_headers))
+        |> Map.to_list()
 
-  `fetch_fun` receives the params map (with the `:cursor` key managed by
-  the stream) and returns `{:ok, response}` or `{:error, reason}`.
-  `items_key` names the list inside the response (`:feed`, `:posts`,
-  `:notifications`, ...).
+      request_map = %{request_map | headers: retry_headers}
+      Client.request(client, request_map)
+    else
+      _other -> result
+    end
+  end
 
-  Items are emitted directly; a failed page emits `{:error, reason}` as
-  the final element before the stream halts, so consumers should match on
-  it at the end:
+  defp decode_error_body(body) when is_map(body), do: body
 
-      session
-      |> then(fn s -> &ProtoRune.Bsky.Feed.get_author_feed(s, &1) end)
-      |> ProtoRune.XRPC.paginate(%{actor: "alice.bsky.social"}, :feed)
-      |> Stream.take(200)
-      |> Enum.to_list()
-  """
-  @spec paginate((map() -> {:ok, map()} | {:error, term()}), map(), atom()) :: Enumerable.t()
+  defp decode_error_body(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, decoded} when is_map(decoded) -> decoded
+      _other -> %{}
+    end
+  end
+
+  defp decode_error_body(_body), do: %{}
+
+  defp parse_http({:error, error}, _response), do: {:error, error}
+
+  defp parse_http({:ok, %{status: status} = response}, response_type) when status in 200..299 do
+    decode_success(response, response_type)
+  end
+
+  defp parse_http({:ok, %{status: _status} = response}, _response_type) do
+    error_body = decode_error_body(Map.get(response, :body))
+    {:error, Error.from(Map.put(response, :body, error_body))}
+  end
+
+  defp decode_success(response, :binary) do
+    {:ok, %{content_type: content_type(response), body: response.body}}
+  end
+
+  defp decode_success(response, :json) do
+    case decode_json_body(response.body) do
+      {:ok, body} ->
+        {:ok, body}
+
+      :error ->
+        {:error,
+         %Error{
+           reason: :invalid_response,
+           message: "Response body is not valid JSON",
+           http_status: response.status,
+           retry_after: nil
+         }}
+    end
+  end
+
+  defp decode_success(response, :auto) do
+    case content_type(response) do
+      nil -> decode_success(response, :json)
+      "application/json" -> decode_success(response, :json)
+      _other -> decode_success(response, :binary)
+    end
+  end
+
+  defp content_type(response) do
+    case HTTPClient.get_header(Map.get(response, :headers), "content-type") do
+      nil ->
+        nil
+
+      value ->
+        value
+        |> String.split(";", parts: 2)
+        |> hd()
+        |> String.trim()
+        |> String.downcase()
+    end
+  end
+
+  defp decode_json_body(body) when body in ["", nil], do: {:ok, %{}}
+
+  defp decode_json_body(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, decoded} -> {:ok, decoded}
+      {:error, _reason} -> :error
+    end
+  end
+
+  defp decode_json_body(body), do: {:ok, body}
+
   def paginate(fetch_fun, params \\ %{}, items_key) do
     Stream.resource(
       fn -> Map.new(params) end,
@@ -133,15 +241,22 @@ defmodule ProtoRune.XRPC do
 
   defp next_page({:ok, page}, params, items_key) do
     items = Map.get(page, items_key) || []
+    cursor = Map.get(page, "cursor") || Map.get(page, :cursor)
+    cursor_key = if is_binary(items_key), do: "cursor", else: :cursor
 
-    case {items, Map.get(page, :cursor)} do
-      {[], _cursor} -> {:halt, params}
+    case {items, cursor} do
+      {[], nil} -> {:halt, params}
+      {[], cursor} -> {[], Map.put(params, cursor_key, cursor)}
       {items, nil} -> {items, :halt}
-      {items, cursor} -> {items, Map.put(params, :cursor, cursor)}
+      {items, cursor} -> {items, Map.put(params, cursor_key, cursor)}
     end
   end
 
   defp next_page({:error, reason}, _params, _items_key) do
     {[{:error, reason}], :halt}
+  end
+
+  def base_url(client_or_session, opts \\ []) do
+    Client.new(client_or_session, opts).service <> "/xrpc"
   end
 end

@@ -11,11 +11,8 @@ defmodule ProtoRune.Atproto.Repo do
   collections and record schemas.
   """
 
-  import ProtoRune.XRPC.DSL
-
   alias ProtoRune.Session
   alias ProtoRune.XRPC
-  alias ProtoRune.XRPC.Procedure
 
   @strong_ref_t %{uri: {:required, :string}, cid: {:required, :string}}
 
@@ -95,15 +92,12 @@ defmodule ProtoRune.Atproto.Repo do
 
     * `:schema` - a Peri schema used to validate the record before sending,
       for any collection. Overrides the built-in validation when both apply.
-      `ProtoRune.Lexicon.schema_for!/1` returns one for any lexicon the
-      runtime loader holds. Note a lexicon-derived schema validates the
-      record's lexicon property names as atoms, spelled as the lexicon
-      spells them (`:"createdAt"`, not `:created_at`).
     * `:http` - options forwarded to `ProtoRune.HTTPClient.request/3`.
 
   https://docs.bsky.app/docs/api/com-atproto-repo-create-record
   """
-  @spec create_record(Session.t(), map() | keyword(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec create_record(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def create_record(session, params, opts \\ []) do
     execute_write("com.atproto.repo.createRecord", @create_record_t, session, params, opts)
   end
@@ -113,11 +107,21 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-get-record
   """
-  defquery "com.atproto.repo.getRecord", authenticated: :optional do
-    param :repo, {:required, :string}
-    param :collection, {:required, :string}
-    param :rkey, {:required, :string}
-    param :cid, :string
+  def get_record(params) when is_map(params) or is_list(params), do: get_record(nil, params, [])
+
+  def get_record(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+    get_record(nil, params, opts)
+  end
+
+  def get_record(session_or_client, params) when is_map(params) or is_list(params) do
+    get_record(session_or_client, params, [])
+  end
+
+  def get_record(session_or_client, params, opts) when is_map(params) or is_list(params) do
+    XRPC.get(session_or_client, "com.atproto.repo.getRecord",
+      params: wire_map(Map.new(params)),
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -134,7 +138,8 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-put-record
   """
-  @spec put_record(Session.t(), map() | keyword(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec put_record(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def put_record(session, params, opts \\ []) do
     execute_write("com.atproto.repo.putRecord", @put_record_t, session, params, opts)
   end
@@ -144,20 +149,12 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-delete-record
   """
-  defprocedure "com.atproto.repo.deleteRecord", authenticated: true do
-    param :repo, {:required, :string}
-    param :collection, {:required, :string}
-    param :rkey, {:required, :string}
-    param :swap_record, :string
-    param :swap_commit, :string
+  def delete_record(session_or_client, params, opts \\ []) do
+    XRPC.post(session_or_client, "com.atproto.repo.deleteRecord",
+      json: params |> Map.new() |> wire_map(),
+      http: Keyword.get(opts, :http, [])
+    )
   end
-
-  @apply_write_t %{
-    "$type": {:required, :string},
-    collection: {:required, :string},
-    rkey: :string,
-    value: :any
-  }
 
   @doc """
   Apply a batch of creates, updates and deletes as a single transaction.
@@ -169,29 +166,32 @@ defmodule ProtoRune.Atproto.Repo do
   needs them:
 
       {:ok, _} =
-        Repo.apply_writes(session, Session.did(session), [
-          %{
-            "$type": "com.atproto.repo.applyWrites#create",
-            collection: "app.bsky.feed.post",
-            value: %{"$type": "app.bsky.feed.post", text: "batched", created_at: now}
-          },
-          %{
-            "$type": "com.atproto.repo.applyWrites#delete",
-            collection: "app.bsky.feed.like",
-            rkey: "3kxyz"
-          }
-        ])
+        Repo.apply_writes(session, %{
+          repo: Session.did(session),
+          writes: [
+            %{
+              "$type": "com.atproto.repo.applyWrites#create",
+              collection: "app.bsky.feed.post",
+              value: %{"$type": "app.bsky.feed.post", text: "batched", created_at: now}
+            },
+            %{
+              "$type": "com.atproto.repo.applyWrites#delete",
+              collection: "app.bsky.feed.like",
+              rkey: "3kxyz"
+            }
+          ]
+        })
 
   Individual records are not validated client-side; the PDS validates the
   batch atomically.
 
   https://docs.bsky.app/docs/api/com-atproto-repo-apply-writes
   """
-  defprocedure "com.atproto.repo.applyWrites", authenticated: true do
-    param :repo, {:required, :string}
-    param :validate, :boolean
-    param :writes, {:required, {:list, @apply_write_t}}
-    param :swap_commit, :string
+  def apply_writes(session_or_client, params, opts \\ []) do
+    XRPC.post(session_or_client, "com.atproto.repo.applyWrites",
+      json: params |> Map.new() |> wire_map(),
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -199,31 +199,46 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-list-records
   """
-  defquery "com.atproto.repo.listRecords", authenticated: :optional do
-    param :repo, {:required, :string}
-    param :collection, {:required, :string}
-    param :limit, {:integer, {:range, {1, 100}}}
-    param :cursor, :string
-    param :reverse, :boolean
+  def list_records(params) when is_map(params) or is_list(params), do: list_records(nil, params, [])
+
+  def list_records(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+    list_records(nil, params, opts)
+  end
+
+  def list_records(session_or_client, params) when is_map(params) or is_list(params) do
+    list_records(session_or_client, params, [])
+  end
+
+  def list_records(session_or_client, params, opts) when is_map(params) or is_list(params) do
+    XRPC.get(session_or_client, "com.atproto.repo.listRecords",
+      params: params |> Map.new() |> wire_map(),
+      http: Keyword.get(opts, :http, [])
+    )
+  end
+
+  def describe_repo(params) when is_map(params) or is_list(params), do: describe_repo(nil, params, [])
+
+  def describe_repo(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+    describe_repo(nil, params, opts)
+  end
+
+  def describe_repo(session_or_client, params) when is_map(params) or is_list(params) do
+    describe_repo(session_or_client, params, [])
+  end
+
+  def describe_repo(session_or_client, params, opts) when is_map(params) or is_list(params) do
+    XRPC.get(session_or_client, "com.atproto.repo.describeRepo",
+      params: params |> Map.new() |> wire_map(),
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   defp execute_write(method, schema, session, params, opts) do
-    with {:ok, proc} <- validated_procedure(method, schema, session, params),
-         {:ok, collection, record} <- resolve_collection_and_record(proc.body, opts),
-         {:ok, headers, session} <-
-           Session.authorization_headers(session, "POST", Path.join(proc.base_url, method)) do
-      %{proc | body: %{proc.body | collection: collection, record: record}}
-      |> then(&%{&1 | headers: Map.merge(&1.headers, headers)})
-      |> XRPC.Client.execute(session: session, http: Keyword.get(opts, :http, []))
+    with {:ok, body} <- Peri.validate(schema, params |> Map.new() |> atomize_keys()),
+         {:ok, collection, record} <- resolve_collection_and_record(body, opts) do
+      body = body |> Map.put(:collection, collection) |> Map.put(:record, record) |> wire_map()
+      XRPC.post(session, method, json: body, http: Keyword.get(opts, :http, []))
     end
-  end
-
-  defp validated_procedure(method, schema, session, params) do
-    base_url = XRPC.base_url(session)
-
-    method
-    |> Procedure.new(from: schema, base_url: base_url)
-    |> Procedure.put_body(Map.new(params))
   end
 
   # String collections pass through as-is. Known Bluesky NSIDs keep the
@@ -240,6 +255,39 @@ defmodule ProtoRune.Atproto.Repo do
     end
   end
 
+  defp atomize_keys(map) when is_map(map) do
+    Map.new(map, fn {key, value} -> {existing_atom(key), atomize_keys(value)} end)
+  end
+
+  defp atomize_keys(list) when is_list(list), do: Enum.map(list, &atomize_keys/1)
+  defp atomize_keys(value), do: value
+
+  defp existing_atom(key) when is_atom(key), do: key
+
+  defp existing_atom(key) when is_binary(key) do
+    String.to_existing_atom(key)
+  rescue
+    ArgumentError -> key
+  end
+
+  defp existing_atom(key), do: key
+
+  defp wire_map(map) when is_map(map) do
+    Map.new(map, fn {key, value} -> {wire_key(key), wire_map(value)} end)
+  end
+
+  defp wire_map(list) when is_list(list), do: Enum.map(list, &wire_map/1)
+  defp wire_map(value), do: value
+
+  defp wire_key(key) when is_atom(key), do: key |> Atom.to_string() |> camelize()
+  defp wire_key(key) when is_binary(key), do: camelize(key)
+  defp wire_key(key), do: key
+
+  defp camelize(key) do
+    [head | tail] = String.split(key, "_")
+    head <> Enum.map_join(tail, &String.capitalize/1)
+  end
+
   @doc """
   Upload a blob of binary data to be stored with the account, for later
   reference in repository records (for example, a profile avatar).
@@ -254,18 +302,13 @@ defmodule ProtoRune.Atproto.Repo do
 
       {:ok, %{blob: blob}} = Repo.upload_blob(session, image_data, "image/png")
   """
-  @spec upload_blob(Session.t(), binary(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec upload_blob(Session.t() | ProtoRune.Client.t(), binary(), String.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def upload_blob(session, data, content_type, opts \\ []) when is_binary(data) and is_binary(content_type) do
-    base_url = XRPC.base_url(session)
-    url = Path.join(base_url, "com.atproto.repo.uploadBlob")
-
-    with {:ok, headers, session} <- Session.authorization_headers(session, "POST", url) do
-      "com.atproto.repo.uploadBlob"
-      |> Procedure.new(base_url: base_url)
-      |> Procedure.put_raw_body(data)
-      |> Procedure.put_header("content-type", content_type)
-      |> then(&%{&1 | headers: Map.merge(&1.headers, headers)})
-      |> XRPC.Client.execute(session: session, http: Keyword.get(opts, :http, []))
-    end
+    XRPC.post(session, "com.atproto.repo.uploadBlob",
+      body: data,
+      content_type: content_type,
+      http: Keyword.get(opts, :http, [])
+    )
   end
 end

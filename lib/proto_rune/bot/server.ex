@@ -171,8 +171,8 @@ defmodule ProtoRune.Bot.Server do
   alias ProtoRune.Bot.Firehose
   alias ProtoRune.Bot.Jetstream
   alias ProtoRune.Bot.Poller
-  alias ProtoRune.Bsky
   alias ProtoRune.Session
+  alias ProtoRune.XRPC
 
   require Logger
 
@@ -281,13 +281,16 @@ defmodule ProtoRune.Bot.Server do
 
     case ProtoRune.login(identifier, password, service: state[:service]) do
       {:ok, session} ->
-        case Bsky.Actor.get_profile(session, actor: session.did) do
+        case XRPC.get(session, "app.bsky.actor.getProfile",
+               params: %{"actor" => session.did},
+               http: []
+             ) do
           {:ok, profile} ->
             schedule_refresh_session()
 
             {:noreply,
              state
-             |> Map.put(:did, profile[:did])
+             |> Map.put(:did, profile["did"])
              |> Map.put(:session, session)
              |> Map.put(:bot_state, init_bot_state(bot)), {:continue, :start_listener}}
 

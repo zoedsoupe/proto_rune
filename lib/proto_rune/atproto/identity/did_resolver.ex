@@ -12,13 +12,7 @@ defmodule ProtoRune.Atproto.Identity.DIDResolver do
   require Logger
 
   @type did :: String.t()
-  @type did_document :: %{
-          id: did(),
-          handle: String.t() | nil,
-          service_endpoint: String.t(),
-          verification_method: [map()],
-          also_known_as: [String.t()]
-        }
+  @type did_document :: %{optional(String.t()) => term()}
 
   @type error_reason ::
           :not_found
@@ -141,7 +135,7 @@ defmodule ProtoRune.Atproto.Identity.DIDResolver do
   defp decode_did_document(body, did) do
     case JSON.decode(body) do
       {:ok, %{"id" => ^did} = doc} ->
-        {:ok, ProtoRune.Case.snakelize_enum(doc)}
+        {:ok, doc}
 
       {:ok, %{"id" => _other}} ->
         {:error, :did_mismatch}

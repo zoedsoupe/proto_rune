@@ -1,153 +1,237 @@
-defmodule ProtoRune.XRPC.ClientTest do
+defmodule ProtoRune.ClientTest.ModuleHandler do
+  @moduledoc false
+  @behaviour ProtoRune.Client.Handler
+
+  @impl true
+  def call(%{method: :get, url: url}, []) do
+    {:ok, %{status: 200, body: JSON.encode!(%{"handled_by" => "module", "url" => url})}}
+  end
+end
+
+defmodule ProtoRune.ClientTest do
   use ProtoRune.TestCase, async: true
 
-  alias ProtoRune.XRPC.Client
+  alias ProtoRune.Client
+  alias ProtoRune.XRPC
   alias ProtoRune.XRPC.Error
-  alias ProtoRune.XRPC.Procedure
-  alias ProtoRune.XRPC.Query
 
-  # Fake CAR bytes: any small non-JSON binary works as a fixture
-  @car_bytes <<58, 162, 101, 118, 101, 114, 115, 105, 111, 110, 1>>
+  describe "Client" do
+    test "normalizes service URLs and uses the default for nil" do
+      assert Client.new("https://pds.test/xrpc/").service == "https://pds.test"
+      assert Client.new("https://pds.test///").service == "https://pds.test"
+      assert Client.normalize_service(nil) == "https://bsky.social"
 
-  defp stub_response(response) do
-    fake_http(fn _method, _url, _opts ->
-      {:ok, response}
-    end)
-  end
-
-  describe "execute/1 with response: :auto" do
-    test "decodes JSON when the response has no content-type header" do
-      http = stub_response(%{status: 200, body: JSON.encode!(%{"handle" => "alice.bsky.social"})})
-
-      query = Query.new("app.bsky.actor.getProfile")
-
-      assert {:ok, %{handle: "alice.bsky.social"}} = Client.execute(query, http: http)
+      session = %ProtoRune.Atproto.Session{service_url: nil}
+      assert Client.new(session).service == "https://bsky.social"
     end
 
-    test "decodes JSON for an application/json content-type" do
-      http =
-        stub_response(%{
-          status: 200,
-          body: JSON.encode!(%{"handle" => "alice.bsky.social"}),
-          headers: [{"content-type", "application/json"}]
-        })
+    test "builds an XRPC URL" do
+      client = Client.new("https://pds.test/")
 
-      query = Query.new("app.bsky.actor.getProfile")
-
-      assert {:ok, %{handle: "alice.bsky.social"}} = Client.execute(query, http: http)
+      assert Client.xrpc_url(client, "app.bsky.actor.getProfile") ==
+               "https://pds.test/xrpc/app.bsky.actor.getProfile"
     end
 
-    test "matches the media type only, ignoring charset parameters" do
-      http =
-        stub_response(%{
-          status: 200,
-          body: JSON.encode!(%{"handle" => "alice.bsky.social"}),
-          headers: [{"Content-Type", "application/json; charset=utf-8"}]
-        })
+    test "with_proxy sends the atproto-proxy header" do
+      test_pid = self()
 
-      query = Query.new("app.bsky.actor.getProfile")
+      handler = fn request, _opts ->
+        send(test_pid, {:request, request})
+        {:ok, %{status: 200, body: "{}"}}
+      end
 
-      assert {:ok, %{handle: "alice.bsky.social"}} = Client.execute(query, http: http)
+      client =
+        "https://pds.test"
+        |> Client.new(handler: handler)
+        |> Client.with_proxy("did:web:proxy.test#bsky_app_view")
+
+      assert {:ok, %{}} = XRPC.get(client, "app.bsky.actor.getProfile")
+      assert_received {:request, %{headers: headers}}
+      assert Map.new(headers)["atproto-proxy"] == "did:web:proxy.test#bsky_app_view"
     end
 
-    test "returns the raw body for a non-JSON content-type" do
-      http =
-        stub_response(%{
-          status: 200,
-          body: @car_bytes,
-          headers: [{"content-type", "application/vnd.ipld.car"}]
-        })
+    test "accepts a custom handler function with arity two" do
+      test_pid = self()
 
-      query = Query.new("com.atproto.sync.getRepo")
+      handler = fn request, opts ->
+        send(test_pid, {:handled, request, opts})
+        {:ok, %{status: 200, body: "{\"ok\":true}"}}
+      end
 
-      assert {:ok, %{content_type: "application/vnd.ipld.car", body: @car_bytes}} = Client.execute(query, http: http)
+      client = Client.new("https://pds.test", handler: handler)
+
+      assert {:ok, %{"ok" => true}} = XRPC.get(client, "app.bsky.actor.getProfile")
+      assert_received {:handled, %{method: :get, url: "https://pds.test/xrpc/app.bsky.actor.getProfile"}, []}
     end
-  end
 
-  describe "execute/1 with response: :json" do
-    test "forces JSON decoding even for a non-JSON content-type" do
-      http =
-        stub_response(%{
-          status: 200,
-          body: JSON.encode!(%{"handle" => "alice.bsky.social"}),
-          headers: [{"content-type", "text/plain"}]
-        })
+    test "accepts a module implementing Client.Handler" do
+      client = Client.new("https://pds.test", handler: ProtoRune.ClientTest.ModuleHandler)
 
-      query = Query.new("app.bsky.actor.getProfile", response: :json)
+      assert {:ok, %{"handled_by" => "module", "url" => url}} =
+               XRPC.get(client, "app.bsky.actor.getProfile")
 
-      assert {:ok, %{handle: "alice.bsky.social"}} = Client.execute(query, http: http)
+      assert url == "https://pds.test/xrpc/app.bsky.actor.getProfile"
     end
   end
 
-  describe "execute/1 with response: :binary" do
-    test "returns the raw body even for a JSON content-type" do
-      body = JSON.encode!(%{"handle" => "alice.bsky.social"})
+  describe "XRPC.get/3 and XRPC.post/3 response modes" do
+    for response_mode <- [:auto, :json, :binary] do
+      test "GET supports #{response_mode} responses" do
+        response_mode = unquote(response_mode)
+        body = JSON.encode!(%{"displayName" => "Alice", "handle" => "alice.test"})
 
-      http =
-        stub_response(%{
-          status: 200,
-          body: body,
-          headers: [{"content-type", "application/json"}]
-        })
+        client =
+          Client.new("https://pds.test",
+            handler: fn _request, _opts ->
+              {:ok,
+               %{
+                 status: 200,
+                 body: body,
+                 headers: [{"content-type", "application/json; charset=utf-8"}]
+               }}
+            end
+          )
 
-      query = Query.new("app.bsky.actor.getProfile", response: :binary)
+        result = XRPC.get(client, "app.bsky.actor.getProfile", response: response_mode)
+        assert_get_mode(response_mode, result, body)
+      end
 
-      assert {:ok, %{content_type: "application/json", body: ^body}} = Client.execute(query, http: http)
-    end
+      test "POST supports #{response_mode} responses" do
+        response_mode = unquote(response_mode)
 
-    test "returns a nil content_type when the response has no headers" do
-      http = stub_response(%{status: 200, body: @car_bytes})
+        body =
+          JSON.encode!(%{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"})
 
-      proc =
-        "com.atproto.sync.getRepo"
-        |> Procedure.new(response: :binary)
-        |> Procedure.put_raw_body(@car_bytes)
+        test_pid = self()
 
-      assert {:ok, %{content_type: nil, body: @car_bytes}} = Client.execute(proc, http: http)
+        client =
+          Client.new("https://pds.test",
+            handler: fn request, _opts ->
+              send(test_pid, {:request, request})
+
+              {:ok,
+               %{
+                 status: 201,
+                 body: body,
+                 headers: [{"content-type", "application/json"}]
+               }}
+            end
+          )
+
+        result =
+          XRPC.post(client, "com.atproto.repo.createRecord",
+            json: %{"record" => %{"text" => "hello"}},
+            response: response_mode
+          )
+
+        assert_post_mode(response_mode, result, body)
+
+        assert_received {:request, %{method: :post, body: %{"record" => %{"text" => "hello"}}}}
+      end
     end
   end
 
-  describe "execute/1 error paths" do
-    test "decodes the JSON error body even for a binary request" do
-      http =
-        stub_response(%{
-          status: 400,
-          body: JSON.encode!(%{"error" => "InvalidRequest", "message" => "bad repo"})
-        })
+  test "query list values are encoded as repeated keys" do
+    test_pid = self()
 
-      query = Query.new("com.atproto.sync.getRepo", response: :binary)
+    client =
+      Client.new("https://pds.test",
+        handler: fn request, _opts ->
+          send(test_pid, {:request, request})
+          {:ok, %{status: 200, body: "{}"}}
+        end
+      )
 
-      assert {:error, %Error{}} = Client.execute(query, http: http)
+    assert {:ok, %{}} =
+             XRPC.get(client, "app.bsky.actor.getProfiles", params: %{actors: ["a", "b"]})
+
+    assert_received {:request, %{url: url}}
+    assert URI.parse(url).query == "actors=a&actors=b"
+  end
+
+  test "all 2xx statuses are accepted, including an empty 204 response" do
+    for status <- 200..299 do
+      body = if status == 204, do: "", else: "{\"ok\":true}"
+
+      client =
+        Client.new("https://pds.test",
+          handler: fn _request, _opts -> {:ok, %{status: status, body: body}} end
+        )
+
+      assert {:ok, result} = XRPC.get(client, "app.bsky.actor.getProfile")
+      assert result == if(status == 204, do: %{}, else: %{"ok" => true})
+    end
+  end
+
+  describe "XRPC error paths" do
+    test "decodes a JSON error body even for a binary request" do
+      client =
+        Client.new("https://pds.test",
+          handler: fn _request, _opts ->
+            {:ok,
+             %{
+               status: 400,
+               body: JSON.encode!(%{"error" => "InvalidRequest", "message" => "bad request"})
+             }}
+          end
+        )
+
+      assert {:error, %Error{http_status: 400, message: "bad request"}} =
+               XRPC.get(client, "com.atproto.sync.getRepo", response: :binary)
     end
 
-    test "uses status-derived errors for non-success statuses and redirects" do
-      for status <- [202, 302, 400] do
-        http = stub_response(%{status: status, body: "not-json"})
-        query = Query.new("app.bsky.actor.getProfile")
+    test "uses status-derived errors for non-2xx responses and redirects" do
+      for status <- [302, 400, 500] do
+        client =
+          Client.new("https://pds.test",
+            handler: fn _request, _opts -> {:ok, %{status: status, body: "not-json"}} end
+          )
 
         assert {:error, %Error{http_status: ^status, reason: :unknown, message: nil}} =
-                 Client.execute(query, http: http)
+                 XRPC.get(client, "app.bsky.actor.getProfile")
       end
     end
 
-    test "preserves status-derived reason for a malformed error body" do
-      http = stub_response(%{status: 404, body: "<html>not found</html>"})
-      query = Query.new("app.bsky.actor.getProfile")
+    test "preserves the status-derived error for a malformed error body" do
+      client =
+        Client.new("https://pds.test",
+          handler: fn _request, _opts -> {:ok, %{status: 404, body: "<html>no</html>"}} end
+        )
 
       assert {:error, %Error{reason: :not_found, message: nil, http_status: 404}} =
-               Client.execute(query, http: http)
+               XRPC.get(client, "app.bsky.actor.getProfile")
     end
 
     test "returns an XRPC error for malformed success JSON" do
-      http = stub_response(%{status: 201, body: "{\"handle\":"})
-      query = Query.new("app.bsky.actor.getProfile")
+      client =
+        Client.new("https://pds.test",
+          handler: fn _request, _opts -> {:ok, %{status: 200, body: "{\"handle\":"}} end
+        )
 
       assert {:error,
               %Error{
                 reason: :invalid_response,
                 message: "Response body is not valid JSON",
-                http_status: 201
-              }} = Client.execute(query, http: http)
+                http_status: 200
+              }} = XRPC.get(client, "app.bsky.actor.getProfile", response: :json)
     end
+  end
+
+  defp assert_get_mode(:binary, result, body) do
+    assert {:ok, %{content_type: "application/json", body: ^body}} = result
+  end
+
+  defp assert_get_mode(_mode, result, _body) do
+    assert {:ok, %{"displayName" => "Alice", "handle" => "alice.test"} = decoded} = result
+    refute Map.has_key?(decoded, :displayName)
+    refute Map.has_key?(decoded, :handle)
+  end
+
+  defp assert_post_mode(:binary, result, body) do
+    assert {:ok, %{content_type: "application/json", body: ^body}} = result
+  end
+
+  defp assert_post_mode(_mode, result, _body) do
+    assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"}} = result
   end
 end
