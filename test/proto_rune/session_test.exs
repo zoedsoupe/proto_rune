@@ -5,6 +5,8 @@ defmodule ProtoRune.SessionTest do
   alias ProtoRune.Atproto.OAuth.Session, as: OAuthSession
   alias ProtoRune.Atproto.Repo
   alias ProtoRune.Atproto.Session
+  alias ProtoRune.Client
+  alias ProtoRune.XRPC
 
   @app_session %Session{
     access_jwt: "token123",
@@ -23,6 +25,9 @@ defmodule ProtoRune.SessionTest do
       access_token: "at-1",
       refresh_token: "rt-1",
       service_url: "https://pds.test",
+      issuer: "https://auth.test",
+      token_endpoint: "https://auth.test/oauth/token",
+      client_id: "https://client.test/metadata.json",
       dpop_key: dpop_key,
       dpop_jwk: dpop_jwk,
       dpop_nonce: Keyword.get(opts, :dpop_nonce)
@@ -32,6 +37,15 @@ defmodule ProtoRune.SessionTest do
   describe "Atproto.Session behaviour" do
     test "service_url/1 returns the session's service_url" do
       assert ProtoRune.Session.service_url(@app_session) == "https://pds.test/xrpc"
+    end
+
+    test "service_url/1 normalizes a bare PDS URL like OAuth.Session" do
+      app_session = %Session{service_url: "https://pds.test"}
+      oauth_session = oauth_session()
+
+      assert ProtoRune.Session.service_url(app_session) == "https://pds.test/xrpc"
+      assert ProtoRune.Session.service_url(app_session) == ProtoRune.Session.service_url(oauth_session)
+      assert ProtoRune.Session.service_url(%Session{service_url: nil}) == nil
     end
 
     test "authorization_headers/3 emits the Bearer access JWT and keeps the session" do
@@ -69,6 +83,59 @@ defmodule ProtoRune.SessionTest do
   end
 
   describe "XRPC calls with an OAuth session" do
+    test "refreshes an expired token once and invokes on_update" do
+      session = oauth_session()
+      test_pid = self()
+      {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+      http =
+        fake_http(fn method, url, opts ->
+          send(test_pid, {:request, method, url})
+
+          case {method, url} do
+            {:get, "https://pds.test/xrpc/app.bsky.actor.getProfile"} ->
+              case Agent.get_and_update(calls, fn count -> {count, count + 1} end) do
+                0 ->
+                  {:ok, %{status: 401, body: %{"error" => "invalid_token"}, headers: []}}
+
+                _count ->
+                  {:ok, %{status: 200, body: %{"handle" => "alice.test"}, headers: []}}
+              end
+
+            {:post, "https://auth.test/oauth/token"} ->
+              assert opts[:form]["grant_type"] == "refresh_token"
+              assert opts[:form]["client_id"] == session.client_id
+
+              {:ok,
+               %{
+                 status: 200,
+                 body: %{
+                   "access_token" => "at-2",
+                   "refresh_token" => "rt-2",
+                   "token_type" => "DPoP",
+                   "sub" => "did:plc:test"
+                 },
+                 headers: []
+               }}
+          end
+        end)
+
+      client =
+        Client.new(session,
+          http_opts: http,
+          on_update: fn fresh_session -> send(test_pid, {:session_updated, fresh_session}) end,
+          refresh_opts: [http: http]
+        )
+
+      assert {:ok, %{"handle" => "alice.test"}} = XRPC.get(client, "app.bsky.actor.getProfile")
+      assert_received {:request, :get, "https://pds.test/xrpc/app.bsky.actor.getProfile"}
+      assert_received {:request, :post, "https://auth.test/oauth/token"}
+      assert_received {:session_updated, %OAuthSession{access_token: "at-2", client_id: client_id}}
+      assert client_id == session.client_id
+      assert_received {:request, :get, "https://pds.test/xrpc/app.bsky.actor.getProfile"}
+      assert Agent.get(calls, & &1) == 2
+    end
+
     test "sends the DPoP authorization header and a valid proof" do
       session = oauth_session()
       test_pid = self()

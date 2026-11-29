@@ -7,6 +7,8 @@ defmodule ProtoRune.Client do
 
   defstruct service: @default_service,
             session: nil,
+            on_update: nil,
+            refresh_opts: [],
             handler: nil,
             proxy: nil,
             instance: nil,
@@ -20,6 +22,8 @@ defmodule ProtoRune.Client do
   @type t :: %__MODULE__{
           service: String.t(),
           session: ProtoRune.Session.t() | nil,
+          on_update: (ProtoRune.Session.t() -> any()) | nil,
+          refresh_opts: keyword(),
           handler: handler(),
           proxy: String.t() | nil,
           instance: atom() | nil,
@@ -33,6 +37,8 @@ defmodule ProtoRune.Client do
       client
       | service: normalize_service(Keyword.get(opts, :service, client.service)),
         session: Keyword.get(opts, :session, client.session),
+        on_update: Keyword.get(opts, :on_update, client.on_update),
+        refresh_opts: Keyword.get(opts, :refresh_opts, client.refresh_opts),
         handler: Keyword.get(opts, :handler, client.handler),
         proxy: Keyword.get(opts, :proxy, client.proxy),
         instance: Keyword.get(opts, :instance, client.instance),
@@ -59,6 +65,8 @@ defmodule ProtoRune.Client do
     %__MODULE__{
       service: normalize_service(service),
       session: session,
+      on_update: Keyword.get(opts, :on_update),
+      refresh_opts: Keyword.get(opts, :refresh_opts, []),
       handler: Keyword.get(opts, :handler),
       proxy: Keyword.get(opts, :proxy),
       instance: Keyword.get(opts, :instance),

@@ -196,6 +196,7 @@ defmodule ProtoRune.Atproto.OAuthTest do
       assert session.service_url == @pds_url
       assert session.issuer == @issuer
       assert session.token_endpoint == @token_url
+      assert session.client_id == client.client_id
       assert session.dpop_nonce == "nonce-2"
       assert session.dpop_key == client.dpop_key
       assert session.expires_at > System.system_time(:second)
@@ -271,13 +272,14 @@ defmodule ProtoRune.Atproto.OAuthTest do
          }}
       end)
 
-      assert {:ok, fresh} = OAuth.refresh(client, session, http: http)
+      assert {:ok, fresh} = OAuth.refresh(session, http: http)
 
       assert fresh.access_token == "at-2"
       assert fresh.refresh_token == "rt-2"
       assert fresh.dpop_nonce == "nonce-3"
       assert fresh.service_url == session.service_url
       assert fresh.issuer == session.issuer
+      assert fresh.client_id == client.client_id
     end
 
     test "keeps the previous refresh token when none is issued", %{client: client, http: http} do
@@ -297,6 +299,12 @@ defmodule ProtoRune.Atproto.OAuthTest do
       session = %{session(client) | refresh_token: nil}
 
       assert {:error, :missing_refresh_token} = OAuth.refresh(client, session, http: http)
+    end
+
+    test "requires a client id when the session does not carry one", %{client: client} do
+      session = %{session(client) | client_id: nil}
+
+      assert {:error, :missing_oauth_client} = OAuth.refresh(session)
     end
   end
 
@@ -320,7 +328,7 @@ defmodule ProtoRune.Atproto.OAuthTest do
         {:ok, %{status: 200, body: "", headers: []}}
       end)
 
-      assert {:ok, :revoked} = OAuth.revoke(session, client_id: client.client_id, http: http)
+      assert {:ok, :revoked} = OAuth.revoke(session, http: http)
     end
 
     test "returns :revocation_not_supported when the server declares no endpoint", %{client: client, http: http} do
@@ -355,7 +363,7 @@ defmodule ProtoRune.Atproto.OAuthTest do
     end
 
     test "requires a client_id", %{client: client} do
-      assert {:error, :missing_client_id} = OAuth.revoke(session(client))
+      assert {:error, :missing_client_id} = OAuth.revoke(%{session(client) | client_id: nil})
     end
   end
 
@@ -497,6 +505,7 @@ defmodule ProtoRune.Atproto.OAuthTest do
       service_url: @pds_url,
       issuer: @issuer,
       token_endpoint: @token_url,
+      client_id: client.client_id,
       dpop_key: client.dpop_key,
       dpop_jwk: client.dpop_jwk,
       dpop_nonce: "nonce-2"

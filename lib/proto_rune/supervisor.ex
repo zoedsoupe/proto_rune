@@ -5,6 +5,8 @@ defmodule ProtoRune.Supervisor do
 
   alias ProtoRune.HTTPClient.Adapters.Httpc
 
+  def task_supervisor_name(instance), do: Module.concat(instance, TaskSupervisor)
+
   def start_link(opts \\ []) do
     with :ok <- validate_options(opts),
          name when is_atom(name) and not is_nil(name) <- Keyword.get(opts, :name),

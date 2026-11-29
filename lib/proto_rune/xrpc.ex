@@ -91,7 +91,60 @@ defmodule ProtoRune.XRPC do
 
       request_map
       |> run_with_nonce_retry(client, headers, session, method_name, url)
+      |> refresh_after_unauthorized(request_map, client, request_headers, method_name, url, opts)
       |> parse_http(Keyword.get(opts, :response, :auto))
+    end
+  end
+
+  defp refresh_after_unauthorized(
+         {:ok, %{status: 401} = response} = result,
+         request_map,
+         client,
+         request_headers,
+         method,
+         url,
+         opts
+       ) do
+    if should_refresh_after_401?(client, response, opts) do
+      retry_with_refreshed_session(result, request_map, client, request_headers, method, url)
+    else
+      result
+    end
+  end
+
+  defp refresh_after_unauthorized(result, _request_map, _client, _request_headers, _method, _url, _opts), do: result
+
+  defp should_refresh_after_401?(client, response, opts) do
+    not is_nil(client.session) and
+      (is_function(client.on_update, 1) or Keyword.get(opts, :auto_refresh, false)) and
+      expired_token_error?(response)
+  end
+
+  defp retry_with_refreshed_session(result, request_map, client, request_headers, method, url) do
+    with {:ok, fresh_session} <- Session.refresh(client.session, client.refresh_opts),
+         :ok <- notify_session_update(client.on_update, fresh_session),
+         {:ok, auth_headers, refreshed_session} <- Session.authorization_headers(fresh_session, method, url) do
+      refreshed_client = %{client | session: refreshed_session}
+      headers = Map.merge(request_headers, normalize_headers(auth_headers))
+      retry_request = %{request_map | headers: Map.to_list(headers)}
+
+      run_with_nonce_retry(retry_request, refreshed_client, headers, refreshed_session, method, url)
+    else
+      _other -> result
+    end
+  end
+
+  defp notify_session_update(callback, session) when is_function(callback, 1) do
+    callback.(session)
+    :ok
+  end
+
+  defp notify_session_update(_callback, _session), do: :ok
+
+  defp expired_token_error?(response) do
+    case decode_error_body(Map.get(response, :body)) do
+      %{"error" => error} when error in ["ExpiredToken", "invalid_token"] -> true
+      _other -> false
     end
   end
 

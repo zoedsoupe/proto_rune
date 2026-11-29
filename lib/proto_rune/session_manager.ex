@@ -1,148 +1,99 @@
 defmodule ProtoRune.SessionManager do
   @moduledoc """
-  A GenServer that keeps any `ProtoRune.Session` fresh for long-running
-  applications.
+  A GenServer that keeps a `ProtoRune.Session` fresh for long-running applications.
 
-  Works with both session types through the `ProtoRune.Session`
-  behaviour: app-password sessions (`ProtoRune.Atproto.Session`) and
-  OAuth sessions (`ProtoRune.Atproto.OAuth.Session`, which additionally
-  needs its issuing client passed via `:refresh_opts`).
+  Works with app-password and OAuth sessions through the `ProtoRune.Session`
+  behaviour. Add it to the host application's supervision tree:
 
-  The manager is opt-in: add it to the host application's supervision tree:
+      {ProtoRune.SessionManager, session: session}
 
-      children = [
-        {ProtoRune.SessionManager, session: session}
-      ]
+  OAuth sessions also need their client in `:refresh_opts`. Persistence is
+  optional and supplied by the host application through a
+  `ProtoRune.Session.Store` implementation. The manager refreshes tokens in a
+  monitored task, so session reads remain available while HTTP refreshes run.
 
-      # OAuth, with persistence:
-      children = [
-        {Registry, keys: :unique, name: MyApp.SessionRegistry},
-        {ProtoRune.SessionManager,
-         session: oauth_session,
-         refresh_opts: [client: client],
-         store: {ProtoRune.Security.TokenStore.Dets, path: "/var/myapp/tokens.dets"},
-         key: key,
-         registry: MyApp.SessionRegistry}
-      ]
-
-  It schedules a refresh at 75% of the remaining token lifetime (from the
-  session's `expires_at`; a 30 minute lifetime is assumed when the
-  session carries none) and rotates the session through
-  `ProtoRune.Session.refresh/2`. When `:store` and `:key` are given, the
-  store is the source of truth across restarts: the persisted session is
-  loaded back on start (preferring the newer one by `expires_at`, since
-  the boot-time session may carry a refresh token an earlier manager
-  already rotated away) and each refreshed session is persisted
-  encrypted via `ProtoRune.Security`.
-
-  When a refresh fails the manager stops with `{:refresh_failed, reason}`
-  and lets the supervisor decide the restart policy. One exception: an
-  `invalid_grant` OAuth error means the grant is permanently dead
-  (revoked, expired or replayed), so the manager deletes the stored
-  session and stops with `:normal` instead. `logout/1` revokes the
-  session's credentials (at the authorization server for OAuth sessions,
-  with `com.atproto.server.deleteSession` at the PDS for app-password
-  sessions), deletes the stored session and stops the process.
-  Revocation is best effort: a failure is logged and emitted through
-  telemetry but does not block the logout.
-
-  ## Options
-
-  - `:session` - Required. The session to keep fresh.
-  - `:refresh_opts` - Options forwarded to `ProtoRune.Session.refresh/2`.
-    Required for OAuth sessions (`[client: client]`).
-  - `:store` - A `{module, opts}` `ProtoRune.Security.TokenStore` backend
-    used to persist each refreshed session. Requires `:key`.
-  - `:key` - A `ProtoRune.Security.Crypto` key encrypting persisted
-    sessions. Required when `:store` is given.
-  - `:registry` - Optional name of a `Registry` started by the host
-    application. The manager registers under the session's DID.
-  - `:refresh_fraction` - Fraction of the remaining token lifetime to wait
-    before refreshing (default `0.75`). Mainly a testing escape hatch.
-
-  ## Telemetry
-
-  The manager emits `:telemetry` events following the same span
-  conventions as the bot framework (see the `ProtoRune.Bot` moduledoc):
-
-  - `[:proto_rune, :session, :refresh, :start]` / `:stop` / `:exception` -
-    wrap each token refresh via `:telemetry.span/3`. Metadata: `:did`;
-    stop events for failed refreshes also carry `:error`.
-  - `[:proto_rune, :session, :revoke, :start]` / `:stop` / `:exception` -
-    wrap the revocation performed by `logout/1`. Same metadata
-    conventions as the refresh events.
+  Refreshes are scheduled at `:refresh_fraction` of the remaining token
+  lifetime (default `0.75`). If `expires_at` is missing, a 30 minute
+  lifetime is assumed.
   """
 
-  use GenServer
+  use GenServer, restart: :transient
 
   alias ProtoRune.Atproto.OAuth
   alias ProtoRune.Atproto.OAuth.Session, as: OAuthSession
   alias ProtoRune.Atproto.Session, as: AppPasswordSession
-  alias ProtoRune.HTTPClient.Backoff
-  alias ProtoRune.Security
   alias ProtoRune.Session
 
   require Logger
 
   @default_refresh_fraction 0.75
-  # Assumed access token lifetime when the session carries no expires_at
   @default_lifetime_ms to_timeout(minute: 30)
-  @persist_retries 3
-  @persist_base_delay 100
-  @persist_max_delay 500
+  @allowed_options [
+    :session,
+    :refresh_opts,
+    :on_update,
+    :on_delete,
+    :store,
+    :instance,
+    :task_supervisor,
+    :registry,
+    :refresh_fraction
+  ]
 
   @typedoc "A reference to a manager: a pid, a registered name or a via tuple."
   @type server :: GenServer.server()
 
-  @doc """
-  Starts a session manager. See the moduledoc for the accepted options.
-  """
+  @doc "Starts a session manager. See the moduledoc for accepted options."
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) do
-    session = Keyword.fetch!(opts, :session)
+    with :ok <- validate_options(opts),
+         {:ok, session} <- fetch_session(opts) do
+      name =
+        case Keyword.get(opts, :registry) do
+          nil -> []
+          registry -> [name: {:via, Registry, {registry, Session.did(session)}}]
+        end
 
-    name =
-      case Keyword.get(opts, :registry) do
-        nil -> []
-        registry -> [name: {:via, Registry, {registry, Session.did(session)}}]
-      end
-
-    GenServer.start_link(__MODULE__, opts, name)
+      GenServer.start_link(__MODULE__, opts, name)
+    end
   end
 
-  @doc """
-  Returns the session currently held by `server`.
-  """
+  @doc "Returns the session currently held by `server`."
   @spec session(server()) :: Session.t()
-  def session(server), do: GenServer.call(server, :session)
+  def session(server), do: get_session(server)
+
+  @doc "Returns the current session without waiting for an in-flight refresh."
+  @spec get_session(server()) :: Session.t()
+  def get_session(server), do: GenServer.call(server, :session)
+
+  @doc "Requests a refresh, joining an in-flight refresh when one exists."
+  @spec refresh(server()) :: {:ok, Session.t()} | {:error, term()}
+  def refresh(server), do: GenServer.call(server, :refresh)
 
   @doc """
-  Revokes the session's credentials, deletes it from the store (when one
-  is configured) and stops the manager with reason `:normal`.
-
-  Revocation is best effort: a failure is logged and emitted through
-  telemetry but does not block the logout.
+  Revokes the session's credentials on a best-effort basis, deletes it from
+  the configured store and stops the manager with reason `:normal`.
   """
   @spec logout(server()) :: :ok
   def logout(server), do: GenServer.call(server, :logout)
 
   @impl true
   def init(opts) do
-    store = Keyword.get(opts, :store)
-    key = Keyword.get(opts, :key)
-
-    if is_nil(store) != is_nil(key) do
-      raise ArgumentError, ":store and :key must be given together"
-    end
-
     session = Keyword.fetch!(opts, :session)
+    store = Keyword.get(opts, :store)
 
     state = %{
-      session: restore_session(store, key, session),
+      session: restore_session(store, session),
       refresh_opts: Keyword.get(opts, :refresh_opts, []),
       store: store,
-      key: key,
-      refresh_fraction: Keyword.get(opts, :refresh_fraction, @default_refresh_fraction)
+      on_update: Keyword.get(opts, :on_update),
+      on_delete: Keyword.get(opts, :on_delete),
+      instance: Keyword.get(opts, :instance),
+      task_supervisor: Keyword.get(opts, :task_supervisor),
+      refresh_fraction: Keyword.get(opts, :refresh_fraction, @default_refresh_fraction),
+      refresh_task: nil,
+      refresh_waiters: [],
+      refresh_timer: nil
     }
 
     {:ok, schedule_refresh(state)}
@@ -151,67 +102,263 @@ defmodule ProtoRune.SessionManager do
   @impl true
   def handle_call(:session, _from, state), do: {:reply, state.session, state}
 
+  def handle_call(:refresh, from, state) do
+    {:noreply, request_refresh(state, from)}
+  end
+
   def handle_call(:logout, _from, state) do
     revoke(state.session, state.refresh_opts)
-    _ = delete_stored_session(state)
+    delete_session(state)
     {:stop, :normal, :ok, state}
   end
 
   @impl true
   def handle_info(:refresh, state) do
-    did = Session.did(state.session)
-    metadata = %{did: did}
+    {:noreply, request_refresh(%{state | refresh_timer: nil}, nil)}
+  end
 
-    result =
-      :telemetry.span([:proto_rune, :session, :refresh], metadata, fn ->
-        case do_refresh(state) do
-          {:ok, state} -> {{:ok, state}, metadata}
-          {:error, reason} -> {{:error, reason}, Map.put(metadata, :error, reason)}
-        end
-      end)
+  def handle_info({ref, result}, %{refresh_task: {_pid, ref}} = state) do
+    Process.demonitor(ref, [:flush])
+    finish_refresh(result, state)
+  end
 
-    case result do
-      {:ok, state} ->
-        {:noreply, state}
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{refresh_task: {_task_pid, ref}} = state) do
+    reply_waiters(state.refresh_waiters, {:error, {:refresh_crashed, reason}})
+    {:stop, {:refresh_failed, reason}, %{state | refresh_task: nil, refresh_waiters: []}}
+  end
 
-      {:error, {:oauth_error, _status, %{"error" => "invalid_grant"}}} ->
-        _ = delete_stored_session(state)
-        {:stop, :normal, state}
+  def handle_info(_message, state), do: {:noreply, state}
 
-      {:error, reason} ->
-        {:stop, {:refresh_failed, reason}, state}
-    end
+  @impl true
+  def terminate(_reason, state) do
+    cancel_refresh_timer(state.refresh_timer)
+    :ok
   end
 
   @impl true
   def format_status({:state, state}) do
-    {:state, %{did: Session.did(state.session), refresh_fraction: state.refresh_fraction}}
+    {:state,
+     %{
+       did: Session.did(state.session),
+       refresh_fraction: state.refresh_fraction,
+       refresh_task: state.refresh_task
+     }}
   end
 
   def format_status(key), do: key
 
-  defp do_refresh(state) do
-    with {:ok, fresh} <- Session.refresh(state.session, state.refresh_opts),
-         :ok <- persist(state, fresh) do
-      {:ok, schedule_refresh(%{state | session: fresh})}
+  defp validate_options(opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      with :ok <- validate_known_options(opts) do
+        validate_values(opts)
+      end
+    else
+      {:error, {:invalid_option, :options, opts}}
     end
   end
 
-  defp restore_session(nil, _key, session), do: session
+  defp validate_options(opts), do: {:error, {:invalid_option, :options, opts}}
 
-  defp restore_session(store, key, session) do
+  defp validate_known_options(opts) do
+    case Enum.find(opts, fn {key, _value} -> key not in @allowed_options end) do
+      nil -> :ok
+      {key, value} -> {:error, {:invalid_option, key, value}}
+    end
+  end
+
+  defp validate_values(opts) do
+    Enum.reduce_while(opts, :ok, fn {key, value}, :ok ->
+      if valid_option?(key, value) do
+        {:cont, :ok}
+      else
+        {:halt, {:error, {:invalid_option, key, value}}}
+      end
+    end)
+  end
+
+  defp valid_option?(:session, value), do: valid_session?(value)
+  defp valid_option?(:refresh_opts, value), do: is_list(value) and Keyword.keyword?(value)
+  defp valid_option?(:on_update, nil), do: true
+  defp valid_option?(:on_update, value), do: is_function(value, 1)
+  defp valid_option?(:on_delete, nil), do: true
+  defp valid_option?(:on_delete, value), do: is_function(value, 1)
+  defp valid_option?(:store, nil), do: true
+
+  defp valid_option?(:store, {module, store_opts})
+       when is_atom(module) and module not in [nil, false, true] and is_list(store_opts) do
+    Keyword.keyword?(store_opts) and
+      Code.ensure_loaded?(module) and
+      function_exported?(module, :get, 2) and
+      function_exported?(module, :put, 3) and
+      function_exported?(module, :delete, 2)
+  end
+
+  defp valid_option?(:instance, nil), do: true
+  defp valid_option?(:instance, value), do: is_atom(value) and value not in [false, true]
+  defp valid_option?(:task_supervisor, nil), do: true
+
+  defp valid_option?(:task_supervisor, value) do
+    is_pid(value) or (is_atom(value) and value not in [false, true])
+  end
+
+  defp valid_option?(:registry, nil), do: true
+  defp valid_option?(:registry, value), do: is_atom(value) and value not in [false, true]
+
+  defp valid_option?(:refresh_fraction, value) do
+    is_number(value) and value >= 0 and value <= 1
+  end
+
+  defp valid_option?(_key, _value), do: false
+
+  defp valid_session?(%{__struct__: module}) when is_atom(module) do
+    Code.ensure_loaded?(module) and function_exported?(module, :did, 1) and
+      function_exported?(module, :handle, 1) and function_exported?(module, :service_url, 1) and
+      function_exported?(module, :authorization_headers, 3) and function_exported?(module, :refresh, 2)
+  end
+
+  defp valid_session?(_session), do: false
+
+  defp fetch_session(opts) do
+    case Keyword.fetch(opts, :session) do
+      {:ok, session} -> {:ok, session}
+      :error -> {:error, :missing_session}
+    end
+  end
+
+  defp request_refresh(%{refresh_task: {_pid, _ref}} = state, from) do
+    case from do
+      nil -> state
+      _ -> %{state | refresh_waiters: add_waiter(state.refresh_waiters, from)}
+    end
+  end
+
+  defp request_refresh(state, from) do
+    state = cancel_scheduled_refresh(state)
+    waiters = if from, do: [from], else: []
+    {pid, ref} = start_refresh_task(state)
+    %{state | refresh_task: {pid, ref}, refresh_waiters: waiters}
+  end
+
+  defp add_waiter(waiters, from) do
+    if from in waiters, do: waiters, else: waiters ++ [from]
+  end
+
+  defp start_refresh_task(state) do
+    case available_task_supervisor(state) do
+      nil ->
+        start_monitored_refresh(state)
+
+      task_supervisor ->
+        try do
+          task = Task.Supervisor.async_nolink(task_supervisor, fn -> run_refresh(state) end)
+          {task.pid, task.ref}
+        rescue
+          _error -> start_monitored_refresh(state)
+        catch
+          :exit, _reason -> start_monitored_refresh(state)
+        end
+    end
+  end
+
+  defp available_task_supervisor(state) do
+    explicit = state.task_supervisor
+    instance = state.instance
+
+    cond do
+      explicit && task_supervisor_running?(explicit) ->
+        explicit
+
+      instance ->
+        task_supervisor = ProtoRune.Supervisor.task_supervisor_name(instance)
+        if task_supervisor_running?(task_supervisor), do: task_supervisor
+
+      true ->
+        nil
+    end
+  end
+
+  defp task_supervisor_running?(pid) when is_pid(pid), do: Process.alive?(pid)
+
+  defp task_supervisor_running?(name) when is_atom(name) do
+    name != nil and Process.whereis(name) != nil
+  end
+
+  defp start_monitored_refresh(state) do
+    owner = self()
+    session = state.session
+    refresh_opts = state.refresh_opts
+
+    pid =
+      spawn(fn ->
+        receive do
+          {:start_refresh, ref} ->
+            result = run_refresh(session, refresh_opts)
+            send(owner, {ref, result})
+        end
+      end)
+
+    ref = Process.monitor(pid)
+    send(pid, {:start_refresh, ref})
+    {pid, ref}
+  end
+
+  defp run_refresh(%{session: session, refresh_opts: refresh_opts}) do
+    run_refresh(session, refresh_opts)
+  end
+
+  defp run_refresh(session, refresh_opts) do
+    metadata = %{did: Session.did(session)}
+
+    :telemetry.span([:proto_rune, :session, :refresh], metadata, fn ->
+      case Session.refresh(session, refresh_opts) do
+        {:ok, fresh} -> {{:ok, fresh}, metadata}
+        {:error, reason} -> {{:error, reason}, Map.put(metadata, :error, reason)}
+      end
+    end)
+  end
+
+  defp finish_refresh({:ok, fresh}, state) do
+    next_state = %{state | session: fresh, refresh_task: nil, refresh_waiters: []}
+    persist(fresh, next_state.store)
+    invoke(next_state.on_update, fresh)
+    next_state = schedule_refresh(next_state)
+    reply_waiters(state.refresh_waiters, {:ok, fresh})
+    {:noreply, next_state}
+  end
+
+  defp finish_refresh({:error, {:oauth_error, _status, %{"error" => "invalid_grant"}} = reason}, state) do
+    delete_session(state)
+    reply_waiters(state.refresh_waiters, {:error, reason})
+    {:stop, :normal, %{state | refresh_task: nil, refresh_waiters: []}}
+  end
+
+  defp finish_refresh({:error, reason}, state) do
+    reply_waiters(state.refresh_waiters, {:error, reason})
+    {:stop, {:refresh_failed, reason}, %{state | refresh_task: nil, refresh_waiters: []}}
+  end
+
+  defp reply_waiters(waiters, reply) do
+    Enum.each(waiters, &GenServer.reply(&1, reply))
+  end
+
+  defp restore_session(nil, session), do: session
+
+  defp restore_session({module, store_opts}, session) do
     did = Session.did(session)
 
-    case Security.load_session(did, key, store) do
+    case module.get(did, store_opts) do
       {:ok, stored} ->
         newer_session(stored, session)
 
-      {:error, :not_found} ->
+      :not_found ->
         session
 
       {:error, reason} ->
         Logger.warning("[#{__MODULE__}] ==> Could not load the stored session for #{did}: #{inspect(reason)}")
+        session
 
+      other ->
+        Logger.warning("[#{__MODULE__}] ==> Invalid store response for #{did}: #{inspect(other)}")
         session
     end
   end
@@ -220,12 +367,56 @@ defmodule ProtoRune.SessionManager do
     stored_at = Map.get(stored, :expires_at)
     boot_at = Map.get(boot, :expires_at)
 
-    if is_integer(boot_at) and (is_nil(stored_at) or boot_at > stored_at) do
+    if is_integer(boot_at) and (not is_integer(stored_at) or boot_at > stored_at) do
       boot
     else
       stored
     end
   end
+
+  defp persist(_session, nil), do: :ok
+
+  defp persist(session, {module, store_opts}) do
+    case module.put(Session.did(session), session, store_opts) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[#{__MODULE__}] ==> Could not persist the refreshed session for #{Session.did(session)}: #{inspect(reason)}"
+        )
+
+      other ->
+        Logger.warning(
+          "[#{__MODULE__}] ==> Invalid store response while persisting #{Session.did(session)}: #{inspect(other)}"
+        )
+    end
+  end
+
+  defp delete_session(state) do
+    case state.store do
+      nil ->
+        :ok
+
+      {module, store_opts} ->
+        case module.delete(Session.did(state.session), store_opts) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("[#{__MODULE__}] ==> Could not delete the stored session: #{inspect(reason)}")
+
+          other ->
+            Logger.warning("[#{__MODULE__}] ==> Invalid store response while deleting session: #{inspect(other)}")
+        end
+    end
+
+    invoke(state.on_delete, Session.did(state.session))
+    :ok
+  end
+
+  defp invoke(nil, _value), do: :ok
+  defp invoke(callback, value), do: callback.(value)
 
   defp revoke(%OAuthSession{} = session, refresh_opts) do
     client = Keyword.get(refresh_opts, :client)
@@ -264,7 +455,6 @@ defmodule ProtoRune.SessionManager do
 
         {:error, reason} ->
           Logger.warning("[#{__MODULE__}] ==> Revocation failed for #{Session.did(session)}: #{inspect(reason)}")
-
           {{:error, reason}, Map.put(metadata, :error, reason)}
       end
     end)
@@ -272,50 +462,17 @@ defmodule ProtoRune.SessionManager do
     :ok
   end
 
-  # A failed persist must not stop the manager: the restart would replay the
-  # store's already-rotated refresh token and destroy the session.
-  defp persist(%{store: nil}, _session), do: :ok
-
-  defp persist(%{store: store, key: key}, session) do
-    case persist_retry(store, key, session, 1) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning([
-          "[#{__MODULE__}] ==> Could not persist the refreshed session for ",
-          Session.did(session),
-          ": ",
-          inspect(reason)
-        ])
-
-        :ok
-    end
+  defp cancel_scheduled_refresh(state) do
+    cancel_refresh_timer(state.refresh_timer)
+    %{state | refresh_timer: nil}
   end
 
-  defp persist_retry(store, key, session, attempt) when attempt < @persist_retries do
-    case Security.save_session(session, key, store) do
-      :ok ->
-        :ok
-
-      {:error, _reason} ->
-        delay = Backoff.delay(attempt, base_delay: @persist_base_delay, max_delay: @persist_max_delay)
-        Process.sleep(delay)
-        persist_retry(store, key, session, attempt + 1)
-    end
-  end
-
-  defp persist_retry(store, key, session, _attempt), do: Security.save_session(session, key, store)
-
-  defp delete_stored_session(%{store: nil}), do: :ok
-
-  defp delete_stored_session(%{store: store, session: session}) do
-    Security.delete_session(Session.did(session), store)
-  end
+  defp cancel_refresh_timer(nil), do: :ok
+  defp cancel_refresh_timer(timer), do: Process.cancel_timer(timer)
 
   defp schedule_refresh(state) do
-    Process.send_after(self(), :refresh, refresh_in(state))
-    state
+    timer = Process.send_after(self(), :refresh, refresh_in(state))
+    %{state | refresh_timer: timer}
   end
 
   defp refresh_in(%{refresh_fraction: fraction, session: session}) do

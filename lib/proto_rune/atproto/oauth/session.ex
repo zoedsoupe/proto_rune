@@ -14,8 +14,8 @@ defmodule ProtoRune.Atproto.OAuth.Session do
 
   @behaviour ProtoRune.Session
 
-  alias ProtoRune.Atproto
   alias ProtoRune.Atproto.OAuth.DPoP
+  alias ProtoRune.Atproto.OAuth.Flow
 
   @type t :: %__MODULE__{
           did: String.t(),
@@ -28,6 +28,7 @@ defmodule ProtoRune.Atproto.OAuth.Session do
           service_url: String.t() | nil,
           issuer: String.t() | nil,
           token_endpoint: String.t() | nil,
+          client_id: String.t() | nil,
           dpop_key: DPoP.private_key(),
           dpop_jwk: DPoP.jwk(),
           dpop_nonce: String.t() | nil
@@ -44,6 +45,7 @@ defmodule ProtoRune.Atproto.OAuth.Session do
                 :service_url,
                 :issuer,
                 :token_endpoint,
+                :client_id,
                 :dpop_nonce
               ]
 
@@ -80,13 +82,7 @@ defmodule ProtoRune.Atproto.OAuth.Session do
 
   @impl true
   def refresh(%__MODULE__{} = session, opts) do
-    case Keyword.fetch(opts, :client) do
-      {:ok, %Atproto.OAuth.Client{} = client} ->
-        Atproto.OAuth.refresh(client, session, opts)
-
-      _ ->
-        {:error, :missing_oauth_client}
-    end
+    Flow.refresh(session, opts)
   end
 
   @doc """
@@ -112,6 +108,7 @@ defmodule ProtoRune.Atproto.OAuth.Session do
            service_url: Map.get(context, :service_url),
            issuer: Map.get(context, :issuer),
            token_endpoint: Map.get(context, :token_endpoint),
+           client_id: Map.get(context, :client_id),
            dpop_key: Map.fetch!(context, :dpop_key),
            dpop_jwk: Map.fetch!(context, :dpop_jwk),
            dpop_nonce: Map.get(context, :dpop_nonce)

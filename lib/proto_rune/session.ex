@@ -57,8 +57,8 @@ defmodule ProtoRune.Session do
   @doc """
   Refreshes the session, returning a fresh one.
 
-  Options are implementation-specific: OAuth sessions require
-  `client: ` an `ProtoRune.Atproto.OAuth.Client.t()`.
+  Options are implementation-specific. OAuth sessions accept
+  `client:`, `client_id:`, or the `client_id` stored on the session.
   """
   @callback refresh(session :: t(), opts :: keyword()) :: {:ok, t()} | {:error, term()}
 

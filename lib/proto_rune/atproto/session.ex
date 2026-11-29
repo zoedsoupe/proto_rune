@@ -53,7 +53,8 @@ defmodule ProtoRune.Atproto.Session do
   def handle(%__MODULE__{} = session), do: session.handle
 
   @impl true
-  def service_url(%__MODULE__{} = session), do: session.service_url
+  def service_url(%__MODULE__{service_url: nil}), do: nil
+  def service_url(%__MODULE__{service_url: url}) when is_binary(url), do: normalize_service_url(url)
 
   @impl true
   def authorization_headers(%__MODULE__{} = session, _method, _url) do
