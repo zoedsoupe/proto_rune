@@ -2,6 +2,9 @@ defmodule ProtoRune.BskyTest do
   use ProtoRune.TestCase, async: true
 
   alias ProtoRune.Bsky
+  alias ProtoRune.Bsky.Post
+  alias ProtoRune.Bsky.Video
+  alias ProtoRune.Client
   alias ProtoRune.XRPC.Error
 
   @session %ProtoRune.Atproto.Session{
@@ -13,6 +16,74 @@ defmodule ProtoRune.BskyTest do
   }
 
   defp ok(body), do: {:ok, %{status: 200, body: body}}
+
+  describe "Client support" do
+    test "Bsky.post accepts a Client" do
+      client = Client.new(@session)
+
+      http =
+        fake_http(fn :post, url, opts ->
+          send(self(), {:request, url, opts})
+          ok(%{"uri" => "at://did:plc:test/app.bsky.feed.post/1", "cid" => "cid1"})
+        end)
+
+      assert {:ok, %{"cid" => "cid1"}} = Bsky.post(client, "hello", http: http)
+
+      assert_received {:request, url, opts}
+      assert url =~ "com.atproto.repo.createRecord"
+      assert opts[:json]["repo"] == @session.did
+    end
+
+    test "Bsky.Post.post accepts a Client" do
+      client = Client.new(@session)
+
+      http =
+        fake_http(fn :post, url, opts ->
+          send(self(), {:request, url, opts})
+          ok(%{"uri" => "at://did:plc:test/app.bsky.feed.post/2", "cid" => "cid2"})
+        end)
+
+      assert {:ok, %{"cid" => "cid2"}} = Post.post(client, "hello", http: http)
+
+      assert_received {:request, url, opts}
+      assert url =~ "com.atproto.repo.createRecord"
+      assert opts[:json]["repo"] == @session.did
+    end
+
+    test "Bsky.get_timeline accepts a Client" do
+      client = Client.new(@session)
+
+      http =
+        fake_http(fn :get, url, opts ->
+          send(self(), {:request, url, opts})
+          ok(%{"feed" => []})
+        end)
+
+      assert {:ok, %{"feed" => []}} = Bsky.get_timeline(client, http: http)
+
+      assert_received {:request, url, opts}
+      assert url =~ "app.bsky.feed.getTimeline"
+      assert {"authorization", "Bearer token123"} in opts[:headers]
+    end
+
+    test "Bsky.Video.upload_video accepts a Client" do
+      client = Client.new(@session)
+
+      http =
+        fake_http(fn :post, url, opts ->
+          send(self(), {:request, url, opts})
+          ok(%{"jobStatus" => %{"jobId" => "job1"}})
+        end)
+
+      assert {:ok, %{"jobStatus" => %{"jobId" => "job1"}}} =
+               Video.upload_video(client, <<1, 2, 3>>, "video/mp4", http: http)
+
+      assert_received {:request, url, opts}
+      assert url =~ "video.bsky.app/xrpc/app.bsky.video.uploadVideo"
+      assert url =~ "did=did%3Aplc%3Atest"
+      assert opts[:body] == <<1, 2, 3>>
+    end
+  end
 
   describe "search_posts/3" do
     test "searches posts with a plain query" do

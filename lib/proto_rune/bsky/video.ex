@@ -26,10 +26,12 @@ defmodule ProtoRune.Bsky.Video do
   Responses from these functions are plain string-keyed JSON maps.
   """
 
+  alias ProtoRune.Client
   alias ProtoRune.Session
   alias ProtoRune.XRPC
 
   @video_service "https://video.bsky.app"
+  @type target :: Client.t() | Session.t()
 
   @doc """
   The base URL of the Bluesky video service.
@@ -49,12 +51,12 @@ defmodule ProtoRune.Bsky.Video do
 
   https://docs.bsky.app/docs/api/app-bsky-video-get-job-status
   """
-  @spec get_job_status(Session.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def get_job_status(session, params, opts \\ []) when is_map(params) do
+  @spec get_job_status(target(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def get_job_status(target, params, opts \\ []) when is_map(params) do
     job_id = Map.get(params, :job_id, Map.get(params, "jobId"))
 
     XRPC.get(
-      session,
+      target,
       "app.bsky.video.getJobStatus",
       Keyword.put(opts, :params, %{"jobId" => job_id})
     )
@@ -67,9 +69,9 @@ defmodule ProtoRune.Bsky.Video do
 
   https://docs.bsky.app/docs/api/app-bsky-video-get-upload-limits
   """
-  @spec get_upload_limits(Session.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def get_upload_limits(session, opts \\ []) do
-    XRPC.get(session, "app.bsky.video.getUploadLimits", opts)
+  @spec get_upload_limits(target(), keyword()) :: {:ok, map()} | {:error, term()}
+  def get_upload_limits(target, opts \\ []) do
+    XRPC.get(target, "app.bsky.video.getUploadLimits", opts)
   end
 
   @doc """
@@ -95,12 +97,12 @@ defmodule ProtoRune.Bsky.Video do
       {:ok, %{"jobStatus" => %{"jobId" => job_id}}} =
         Video.upload_video(session, mp4_data, "video/mp4")
   """
-  @spec upload_video(Session.t(), binary(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def upload_video(session, data, content_type \\ "video/mp4", opts \\ [])
+  @spec upload_video(target(), binary(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def upload_video(target, data, content_type \\ "video/mp4", opts \\ [])
       when is_binary(data) and is_binary(content_type) do
-    XRPC.post(session, "app.bsky.video.uploadVideo",
+    XRPC.post(target, "app.bsky.video.uploadVideo",
       params: %{
-        "did" => Session.did(session),
+        "did" => actor_did(target),
         "name" => Keyword.get(opts, :name, "video.mp4")
       },
       body: data,
@@ -109,4 +111,7 @@ defmodule ProtoRune.Bsky.Video do
       http: Keyword.get(opts, :http, [])
     )
   end
+
+  defp actor_did(%Client{session: session}), do: Session.did(session)
+  defp actor_did(session), do: Session.did(session)
 end

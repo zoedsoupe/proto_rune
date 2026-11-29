@@ -35,177 +35,24 @@ defmodule ProtoRune.Bsky do
 
   alias ProtoRune.Atproto.Identity
   alias ProtoRune.Atproto.Repo
-  alias ProtoRune.Bsky.Embed
   alias ProtoRune.Bsky.FeedGen
+  alias ProtoRune.Bsky.Post
+  alias ProtoRune.Client
   alias ProtoRune.Session
   alias ProtoRune.XRPC
   alias ProtoRune.XRPC.Error
 
-  @type session :: Session.t()
+  @type session :: Client.t() | Session.t()
 
-  @doc """
-  Posts a text message to Bluesky.
-
-  Supports both plain text strings and RichText structs with facets.
-
-  ## Options
-
-  - `:langs` - List of language codes (omitted when not given)
-  - `:reply_to` - AT-URI of post to reply to
-  - `:created_at` - Timestamp (default: now)
-  - `:embed` - An embed map built with `ProtoRune.Bsky.Embed`
-  - `:images` - A list of `{data, content_type, alt}` tuples (1 to 4). The
-    images are uploaded as blobs and attached as an
-    `app.bsky.embed.images` embed. When `:embed` is a quote
-    (`Embed.record/2`), the result is a `recordWithMedia` embed.
-  - `:video` - A `{data, content_type, alt}` tuple with the raw mp4 bytes
-    (content type `"video/mp4"`). The video is uploaded as a blob and
-    attached as an `app.bsky.embed.video` embed. Like `:images`, it
-    combines with a quote `:embed` into a `recordWithMedia` embed.
-    `:images` and `:video` are mutually exclusive. For the dedicated
-    upload flow with processing status, see `ProtoRune.Bsky.Video`.
-  - `:http` - Options forwarded to `ProtoRune.HTTPClient.request/3`.
-
-  ## Examples
-
-      # Simple text post
-      {:ok, post} = Bsky.post(session, "Hello Bluesky!")
-
-      # Reply to a post
-      {:ok, reply} = Bsky.post(session, "Great point!",
-        reply_to: "at://did:plc:xyz/app.bsky.feed.post/3k..."
-      )
-
-      # Post with images
-      {:ok, post} = Bsky.post(session, "cat tax",
-        images: [{File.read!("cat.png"), "image/png", "a cat"}]
-      )
-
-      # Post with a video
-      {:ok, post} = Bsky.post(session, "cat video",
-        video: {File.read!("cat.mp4"), "video/mp4", "a cat on a piano"}
-      )
-
-      # Quote post
-      {:ok, post} = Bsky.post(session, "this!",
-        embed: Bsky.Embed.record(quoted_uri, quoted_cid)
-      )
-
-      # Link card
-      {:ok, post} = Bsky.post(session, "read this",
-        embed: Bsky.Embed.external(url, "Title", "Description")
-      )
-
-      # Rich text with mentions and links
-      alias ProtoRune.RichText
-
-      {:ok, rt} =
-        RichText.new()
-        |> RichText.text("Hello ")
-        |> RichText.mention("alice.bsky.social")
-        |> RichText.text("!")
-        |> RichText.build()
-
-      {:ok, post} = Bsky.post(session, rt)
-  """
-  @spec post(session(), String.t() | map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def post(session, text, opts \\ [])
-
-  def post(session, text, opts) when is_binary(text) do
-    build_post(session, %{text: text}, opts)
-  end
-
-  def post(session, %{text: text, facets: facets}, opts) when is_binary(text) and is_list(facets) do
-    build_post(session, %{text: text, facets: facets}, opts)
-  end
-
-  defp build_post(session, base, opts) do
-    http = Keyword.get(opts, :http, [])
-
-    record =
-      %{"$type": "app.bsky.feed.post", created_at: format_created_at(opts)}
-      |> maybe_put(:langs, Keyword.get(opts, :langs))
-      |> Map.merge(base)
-
-    with {:ok, record} <- maybe_put_reply(session, record, opts),
-         {:ok, record} <- maybe_put_embed(session, record, opts) do
-      Repo.create_record(
-        session,
-        %{
-          repo: Session.did(session),
-          collection: "app.bsky.feed.post",
-          record: record
-        },
-        http: http
-      )
-    end
-  end
-
-  defp format_created_at(opts) do
-    opts |> Keyword.get(:created_at, DateTime.utc_now()) |> DateTime.to_iso8601()
-  end
-
-  defp maybe_put(map, _key, nil), do: map
-  defp maybe_put(map, key, value), do: Map.put(map, key, value)
-
-  defp maybe_put_embed(session, record, opts) do
-    http = Keyword.get(opts, :http, [])
-
-    with {:ok, media} <- maybe_media_embed(session, opts, http) do
-      case {Keyword.get(opts, :embed), media} do
-        {nil, nil} ->
-          {:ok, record}
-
-        {embed, nil} ->
-          {:ok, Map.put(record, :embed, embed)}
-
-        {nil, media} ->
-          {:ok, Map.put(record, :embed, media)}
-
-        {%{:"$type" => "app.bsky.embed.record"} = quote, media} ->
-          {:ok, Map.put(record, :embed, Embed.record_with_media(quote, media))}
-
-        {_embed, _media} ->
-          {:error, :conflicting_embeds}
-      end
-    end
-  end
-
-  # `:images` and `:video` are mutually exclusive media embeds; either
-  # one may later combine with a quote embed via recordWithMedia. The
-  # conflict is checked before any upload, so a doomed call sends
-  # nothing to the PDS.
-  defp maybe_media_embed(session, opts, http) do
-    images = Keyword.get(opts, :images)
-    video = Keyword.get(opts, :video)
-
-    cond do
-      images && video -> {:error, :conflicting_embeds}
-      images -> maybe_images_embed(session, images, http)
-      video -> maybe_video_embed(session, video, http)
-      true -> {:ok, nil}
-    end
-  end
-
-  defp maybe_images_embed(session, images, http) when is_list(images) do
-    images
-    |> Enum.reduce_while({:ok, []}, fn {data, content_type, alt}, {:ok, acc} ->
-      case Repo.upload_blob(session, data, content_type, http: http) do
-        {:ok, %{"blob" => blob}} -> {:cont, {:ok, [%{alt: alt, image: blob} | acc]}}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, uploaded} -> {:ok, Embed.images(Enum.reverse(uploaded))}
-      {:error, _} = error -> error
-    end
-  end
-
-  defp maybe_video_embed(session, {data, content_type, alt}, http) when is_binary(data) and is_binary(content_type) do
-    with {:ok, %{"blob" => blob}} <- Repo.upload_blob(session, data, content_type, http: http) do
-      {:ok, Embed.video(blob, alt: alt)}
-    end
-  end
+  defdelegate post(target, text), to: Post
+  defdelegate post(target, text, opts), to: Post
+  defdelegate reply(target, text, reply_to), to: Post
+  defdelegate reply(target, text, reply_to, opts), to: Post
+  defdelegate delete_post(target, post_uri), to: Post
+  defdelegate get_post_thread(target, uri), to: Post
+  defdelegate get_post_thread(target, uri, opts), to: Post
+  defdelegate search_posts(target, query), to: Post
+  defdelegate search_posts(target, query, opts), to: Post
 
   @doc """
   Likes a post.
@@ -225,7 +72,7 @@ defmodule ProtoRune.Bsky do
     Repo.create_record(
       session,
       %{
-        repo: Session.did(session),
+        repo: actor_did(session),
         collection: "app.bsky.feed.like",
         record: record
       },
@@ -263,7 +110,7 @@ defmodule ProtoRune.Bsky do
     Repo.create_record(
       session,
       %{
-        repo: Session.did(session),
+        repo: actor_did(session),
         collection: "app.bsky.feed.repost",
         record: record
       },
@@ -289,7 +136,7 @@ defmodule ProtoRune.Bsky do
       }
 
       Repo.create_record(session, %{
-        repo: Session.did(session),
+        repo: actor_did(session),
         collection: "app.bsky.graph.follow",
         record: record
       })
@@ -343,30 +190,10 @@ defmodule ProtoRune.Bsky do
         cursor -> Map.put(params, "cursor", cursor)
       end
 
-    XRPC.get(session, "app.bsky.feed.getTimeline", params: params)
-  end
-
-  @doc """
-  Gets a post thread with context.
-
-  ## Options
-
-  - `:depth` - How many levels of replies to fetch (default: 6)
-  - `:parent_height` - How many levels of parent posts to fetch (default: 80)
-
-  ## Examples
-
-      {:ok, thread} = Bsky.get_post_thread(session, post_uri)
-  """
-  @spec get_post_thread(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def get_post_thread(session, uri, opts \\ []) when is_binary(uri) do
-    params = %{
-      "uri" => uri,
-      "depth" => Keyword.get(opts, :depth, 6),
-      "parentHeight" => Keyword.get(opts, :parent_height, 80)
-    }
-
-    XRPC.get(session, "app.bsky.feed.getPostThread", params: params)
+    XRPC.get(session, "app.bsky.feed.getTimeline",
+      params: params,
+      http: Keyword.get(opts, :http, [])
+    )
   end
 
   @doc """
@@ -434,7 +261,7 @@ defmodule ProtoRune.Bsky do
       Repo.put_record(
         session,
         %{
-          repo: Session.did(session),
+          repo: actor_did(session),
           collection: "app.bsky.actor.profile",
           rkey: "self",
           record: record
@@ -442,43 +269,6 @@ defmodule ProtoRune.Bsky do
         http: http
       )
     end
-  end
-
-  @doc """
-  Searches for posts matching a query.
-
-  ## Options
-
-  - `:sort` - `:top` or `:latest`
-  - `:since` - Only posts after this `Date`
-  - `:until` - Only posts before this `Date`
-  - `:author` - Restrict to posts by this actor (handle or DID)
-  - `:lang` - Restrict to this language code
-  - `:domain` - Restrict to posts linking to this domain
-  - `:url` - Restrict to posts linking to this URL
-  - `:mentions` - Restrict to posts mentioning these actors
-  - `:tag` - Restrict to posts with these hashtags
-  - `:limit` - Number of posts (default: 25, max: 100)
-  - `:cursor` - Pagination cursor
-
-  ## Examples
-
-      {:ok, %{"posts" => posts}} = Bsky.search_posts(session, "elixir lang")
-      {:ok, %{"posts" => latest}} = Bsky.search_posts(session, "elixir", sort: :latest)
-  """
-  @spec search_posts(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def search_posts(session, query, opts \\ []) when is_binary(query) do
-    params =
-      opts
-      |> Keyword.take([:sort, :since, :until, :author, :lang, :domain, :url, :mentions, :tag, :limit, :cursor])
-      |> Map.new()
-      |> Map.put(:q, query)
-      |> Map.put_new(:limit, 25)
-
-    XRPC.get(session, "app.bsky.feed.searchPosts",
-      params: wire_params(params),
-      http: Keyword.get(opts, :http, [])
-    )
   end
 
   @doc """
@@ -526,7 +316,7 @@ defmodule ProtoRune.Bsky do
       }
 
       Repo.create_record(session, %{
-        repo: Session.did(session),
+        repo: actor_did(session),
         collection: "app.bsky.graph.block",
         record: record
       })
@@ -588,18 +378,6 @@ defmodule ProtoRune.Bsky do
         rkey: rkey
       })
     end
-  end
-
-  @doc """
-  Deletes a post by its AT-URI.
-
-  ## Examples
-
-      {:ok, _} = Bsky.delete_post(session, post.uri)
-  """
-  @spec delete_post(session(), String.t()) :: {:ok, map()} | {:error, term()}
-  def delete_post(session, post_uri) when is_binary(post_uri) do
-    delete_record(session, post_uri)
   end
 
   @doc """
@@ -668,7 +446,7 @@ defmodule ProtoRune.Bsky do
   @spec publish_feed(session(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def publish_feed(session, did, opts) when is_binary(did) do
     params = %{
-      repo: Session.did(session),
+      repo: actor_did(session),
       collection: "app.bsky.feed.generator",
       record: FeedGen.generator_record(did, opts)
     }
@@ -722,7 +500,7 @@ defmodule ProtoRune.Bsky do
     case Repo.get_record(
            session,
            %{
-             repo: Session.did(session),
+             repo: actor_did(session),
              collection: "app.bsky.actor.profile",
              rkey: "self"
            },
@@ -745,45 +523,12 @@ defmodule ProtoRune.Bsky do
   defp maybe_update(record, _key, nil), do: record
   defp maybe_update(record, key, value), do: Map.put(record, key, value)
 
-  defp maybe_put_reply(session, record, opts) do
-    case Keyword.get(opts, :reply_to) do
-      nil ->
-        {:ok, record}
-
-      uri ->
-        case build_reply(session, uri, Keyword.get(opts, :http, [])) do
-          {:ok, reply} -> {:ok, Map.put(record, :reply, reply)}
-          {:error, _} = error -> error
-        end
-    end
-  end
-
-  # Fetches the parent post, then builds strong refs from the pure reply_refs/3.
-  defp build_reply(session, uri, http) do
-    with {:ok, {repo, collection, rkey}} <- parse_at_uri(uri),
-         {:ok, %{"cid" => cid, "value" => value}} <-
-           Repo.get_record(session, %{repo: repo, collection: collection, rkey: rkey}, http: http) do
-      {:ok, reply_refs(uri, cid, value)}
-    end
-  end
-
-  # Root comes from the parent's own reply.root when the parent is itself a
-  # reply, otherwise the parent is the root.
-  defp reply_refs(parent_uri, parent_cid, parent_value) do
-    parent = %{uri: parent_uri, cid: parent_cid}
-
-    root =
-      case parent_value do
-        %{"reply" => %{"root" => %{"uri" => uri, "cid" => cid}}} -> %{uri: uri, cid: cid}
-        _ -> parent
-      end
-
-    %{root: root, parent: parent}
-  end
-
   defp parse_at_uri(uri), do: ProtoRune.Atproto.parse_at_uri(uri)
 
   defp wire_params(params) do
     Map.new(params, fn {key, value} -> {to_string(key), value} end)
   end
+
+  defp actor_did(%Client{session: session}), do: Session.did(session)
+  defp actor_did(session), do: Session.did(session)
 end

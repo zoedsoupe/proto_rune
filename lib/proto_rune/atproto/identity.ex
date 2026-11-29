@@ -14,6 +14,9 @@ defmodule ProtoRune.Atproto.Identity do
   alias ProtoRune.Atproto.Identity.HandleResolver
   alias ProtoRune.Atproto.Identity.SigningKey
   alias ProtoRune.Atproto.Session
+  alias ProtoRune.Client
+
+  @type service_url :: String.t() | Client.t() | nil
 
   # Constants for timeouts and retries
   @dns_timeout to_timeout(second: 5)
@@ -157,18 +160,14 @@ defmodule ProtoRune.Atproto.Identity do
 
   https://docs.bsky.app/docs/api/com-atproto-identity-resolve-handle
   """
-  @spec resolve_handle(String.t() | nil, String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
+  @spec resolve_handle(service_url(), String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
   def resolve_handle(pds_url, handle, opts \\ [])
 
-  def resolve_handle(pds_url, handle, opts) when is_handle(handle) do
+  def resolve_handle(pds_url, handle, opts)
+      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and is_handle(handle) do
     if valid_handle?(handle) do
-      base_url =
-        case pds_url do
-          nil -> "https://bsky.social/xrpc"
-          url when is_binary(url) -> Session.normalize_service_url(url)
-        end
-
-      base_url
+      pds_url
+      |> resolve_handle_target()
       |> ProtoRune.XRPC.get(
         "com.atproto.identity.resolveHandle",
         params: %{handle: handle},
@@ -184,6 +183,10 @@ defmodule ProtoRune.Atproto.Identity do
   end
 
   def resolve_handle(_, _, _), do: {:error, :invalid_format}
+
+  defp resolve_handle_target(nil), do: "https://bsky.social/xrpc"
+  defp resolve_handle_target(%Client{} = client), do: client
+  defp resolve_handle_target(url) when is_binary(url), do: Session.normalize_service_url(url)
 
   def resolve_did(did, opts \\ [])
 

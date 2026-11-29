@@ -33,8 +33,11 @@ defmodule ProtoRune.Atproto.Sync do
   alias ProtoRune.CAR
   alias ProtoRune.CBOR
   alias ProtoRune.CID
+  alias ProtoRune.Client
   alias ProtoRune.Commit
   alias ProtoRune.XRPC
+
+  @type service_url :: String.t() | Client.t()
 
   @doc """
   Get information about an account's repository, including its current
@@ -43,8 +46,9 @@ defmodule ProtoRune.Atproto.Sync do
 
   https://docs.bsky.app/docs/api/com-atproto-sync-describe-repo
   """
-  @spec describe_repo(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def describe_repo(pds_url, repo, opts \\ []) when is_binary(pds_url) and is_binary(repo) do
+  @spec describe_repo(service_url(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def describe_repo(pds_url, repo, opts \\ [])
+      when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(repo) do
     XRPC.get(pds_url, "com.atproto.sync.describeRepo",
       params: %{repo: repo},
       http: Keyword.get(opts, :http, [])
@@ -61,9 +65,10 @@ defmodule ProtoRune.Atproto.Sync do
 
   https://docs.bsky.app/docs/api/com-atproto-sync-get-blob
   """
-  @spec get_blob(String.t(), String.t(), String.t(), keyword()) ::
+  @spec get_blob(service_url(), String.t(), String.t(), keyword()) ::
           {:ok, %{content_type: String.t() | nil, body: binary()}} | {:error, term()}
-  def get_blob(pds_url, did, cid, opts \\ []) when is_binary(pds_url) and is_binary(did) and is_binary(cid) do
+  def get_blob(pds_url, did, cid, opts \\ [])
+      when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) and is_binary(cid) do
     XRPC.get(pds_url, "com.atproto.sync.getBlob",
       params: %{did: did, cid: cid},
       response: :binary,
@@ -80,9 +85,9 @@ defmodule ProtoRune.Atproto.Sync do
 
   https://docs.bsky.app/docs/api/com-atproto-sync-get-repo
   """
-  @spec get_repo(String.t(), String.t(), keyword()) ::
+  @spec get_repo(service_url(), String.t(), keyword()) ::
           {:ok, %{content_type: String.t() | nil, body: binary()}} | {:error, term()}
-  def get_repo(pds_url, did, opts \\ []) when is_binary(pds_url) and is_binary(did) do
+  def get_repo(pds_url, did, opts \\ []) when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) do
     XRPC.get(pds_url, "com.atproto.sync.getRepo",
       params: %{did: did},
       response: :binary,

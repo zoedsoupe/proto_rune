@@ -3,95 +3,24 @@ defmodule ProtoRune.Atproto.Repo do
   Low-level `com.atproto.repo` operations.
 
   Create, read, update, delete, and list records in a repository.
-  Write operations require an authenticated `ProtoRune.Atproto.Session`;
-  read operations (`get_record`, `list_records`) accept an optional session.
+  Write operations require an authenticated session or client; read operations
+  (`get_record`, `list_records`) accept an optional session or client.
 
   For common Bluesky actions (posting, liking, reposting) prefer the
-  high-level `ProtoRune` API, which wraps these calls with the right
-  collections and record schemas.
+  high-level `ProtoRune` API, which provides helpers for common Bluesky records.
   """
 
   alias ProtoRune.Session
   alias ProtoRune.XRPC
 
-  @strong_ref_t %{uri: {:required, :string}, cid: {:required, :string}}
-
-  @like_t %{
-    "$type": {:required, :string},
-    subject: {:required, @strong_ref_t},
-    created_at: :string
-  }
-
-  @repost_t %{
-    "$type": {:required, :string},
-    subject: {:required, @strong_ref_t},
-    created_at: :string
-  }
-
-  @byte_slice_t %{
-    byte_start: {:required, {:integer, {:gte, 0}}},
-    byte_end: {:required, {:integer, {:gte, 0}}}
-  }
-  @link_t %{"$type": {:required, :string}, uri: {:required, :string}}
-  @tag_t %{"$type": {:required, :string}, tag: {:required, {:string, {:max, 640}}}}
-  @mention_t %{"$type": {:required, :string}, did: {:required, :string}}
-  @facet_t %{
-    index: {:required, @byte_slice_t},
-    features: {:required, {:list, {:oneof, [@link_t, @tag_t, @mention_t]}}}
-  }
-  @self_label_t %{val: {:required, {:string, {:max, 128}}}}
-  @post_t %{
-    "$type": {:required, :string},
-    text: {:required, {:string, {:max, 300}}},
-    reply: %{root: {:required, @strong_ref_t}, parent: {:required, @strong_ref_t}},
-    langs: {:list, :string},
-    facets: {:list, @facet_t},
-    tags: {:list, {:string, {:max, 640}}},
-    embed: :any,
-    labels: {:list, %{values: {:list, @self_label_t}}},
-    created_at: :string
-  }
-
-  # Built-in record schemas keyed by full NSID, applied when the collection
-  # names a known Bluesky record type.
-  @builtin_schemas %{
-    "app.bsky.feed.post" => @post_t,
-    "app.bsky.feed.like" => @like_t,
-    "app.bsky.feed.repost" => @repost_t
-  }
-
-  @create_record_t %{
-    repo: {:required, :string},
-    collection: {:required, :string},
-    rkey: {:string, {:max, 15}},
-    validate: :boolean,
-    swap_commit: :string,
-    record: {:required, :any}
-  }
-
-  @put_record_t %{
-    repo: {:required, :string},
-    collection: {:required, :string},
-    rkey: {:required, :string},
-    validate: :boolean,
-    record: {:required, :any},
-    swap_record: :string,
-    swap_commit: :string
-  }
-
   @doc """
   Create a single new repository record. Requires auth, implemented by PDS.
 
-  The `:collection` param is the record's NSID as a string. The known
-  Bluesky NSIDs (`"app.bsky.feed.post"`, `"app.bsky.feed.like"`,
-  `"app.bsky.feed.repost"`) are validated against the built-in schemas;
-  records for any other collection are sent unvalidated, so
-  custom-lexicon collections work out of the box.
+  The `:collection` param is the record's NSID as a string. The record is sent
+  as provided; the PDS validates it against the collection's lexicon.
 
   ## Options
 
-    * `:schema` - a Peri schema used to validate the record before sending,
-      for any collection. Overrides the built-in validation when both apply.
     * `:http` - options forwarded to `ProtoRune.HTTPClient.request/3`.
 
   https://docs.bsky.app/docs/api/com-atproto-repo-create-record
@@ -99,7 +28,9 @@ defmodule ProtoRune.Atproto.Repo do
   @spec create_record(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def create_record(session, params, opts \\ []) do
-    execute_write("com.atproto.repo.createRecord", @create_record_t, session, params, opts)
+    with {:ok, body} <- create_record_body(params) do
+      XRPC.post(session, "com.atproto.repo.createRecord", json: body, http: Keyword.get(opts, :http, []))
+    end
   end
 
   @doc """
@@ -107,6 +38,15 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-get-record
   """
+  @spec get_record(map() | keyword()) :: {:ok, map()} | {:error, term()}
+  @spec get_record(map() | keyword(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec get_record(Session.t() | ProtoRune.Client.t() | nil | String.t(), map() | keyword()) ::
+          {:ok, map()} | {:error, term()}
+  @spec get_record(
+          Session.t() | ProtoRune.Client.t() | nil | String.t(),
+          map() | keyword(),
+          keyword()
+        ) :: {:ok, map()} | {:error, term()}
   def get_record(params) when is_map(params) or is_list(params), do: get_record(nil, params, [])
 
   def get_record(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
@@ -127,21 +67,17 @@ defmodule ProtoRune.Atproto.Repo do
   @doc """
   Write a repository record, creating or updating it as needed. Requires auth, implemented by PDS.
 
-  The `:collection` param follows the same rules as `create_record/3`: the
-  NSID passes through as-is; records for unknown collections are sent
-  unvalidated unless the `:schema` option is given.
-
-  ## Options
-
-    * `:schema` - a Peri schema used to validate the record before sending,
-      for any collection. Overrides the built-in validation when both apply.
+  The `:collection` param is the record's NSID as a string. The record is sent
+  as provided; the PDS validates it against the collection's lexicon.
 
   https://docs.bsky.app/docs/api/com-atproto-repo-put-record
   """
   @spec put_record(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def put_record(session, params, opts \\ []) do
-    execute_write("com.atproto.repo.putRecord", @put_record_t, session, params, opts)
+    with {:ok, body} <- put_record_body(params) do
+      XRPC.post(session, "com.atproto.repo.putRecord", json: body, http: Keyword.get(opts, :http, []))
+    end
   end
 
   @doc """
@@ -149,6 +85,8 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-delete-record
   """
+  @spec delete_record(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def delete_record(session_or_client, params, opts \\ []) do
     XRPC.post(session_or_client, "com.atproto.repo.deleteRecord",
       json: params |> Map.new() |> wire_map(),
@@ -187,6 +125,8 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-apply-writes
   """
+  @spec apply_writes(Session.t() | ProtoRune.Client.t(), map() | keyword(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def apply_writes(session_or_client, params, opts \\ []) do
     XRPC.post(session_or_client, "com.atproto.repo.applyWrites",
       json: params |> Map.new() |> wire_map(),
@@ -199,6 +139,15 @@ defmodule ProtoRune.Atproto.Repo do
 
   https://docs.bsky.app/docs/api/com-atproto-repo-list-records
   """
+  @spec list_records(map() | keyword()) :: {:ok, map()} | {:error, term()}
+  @spec list_records(map() | keyword(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec list_records(Session.t() | ProtoRune.Client.t() | nil | String.t(), map() | keyword()) ::
+          {:ok, map()} | {:error, term()}
+  @spec list_records(
+          Session.t() | ProtoRune.Client.t() | nil | String.t(),
+          map() | keyword(),
+          keyword()
+        ) :: {:ok, map()} | {:error, term()}
   def list_records(params) when is_map(params) or is_list(params), do: list_records(nil, params, [])
 
   def list_records(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
@@ -216,6 +165,15 @@ defmodule ProtoRune.Atproto.Repo do
     )
   end
 
+  @spec describe_repo(map() | keyword()) :: {:ok, map()} | {:error, term()}
+  @spec describe_repo(map() | keyword(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec describe_repo(Session.t() | ProtoRune.Client.t() | nil | String.t(), map() | keyword()) ::
+          {:ok, map()} | {:error, term()}
+  @spec describe_repo(
+          Session.t() | ProtoRune.Client.t() | nil | String.t(),
+          map() | keyword(),
+          keyword()
+        ) :: {:ok, map()} | {:error, term()}
   def describe_repo(params) when is_map(params) or is_list(params), do: describe_repo(nil, params, [])
 
   def describe_repo(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
@@ -233,44 +191,88 @@ defmodule ProtoRune.Atproto.Repo do
     )
   end
 
-  defp execute_write(method, schema, session, params, opts) do
-    with {:ok, body} <- Peri.validate(schema, params |> Map.new() |> atomize_keys()),
-         {:ok, collection, record} <- resolve_collection_and_record(body, opts) do
-      body = body |> Map.put(:collection, collection) |> Map.put(:record, record) |> wire_map()
-      XRPC.post(session, method, json: body, http: Keyword.get(opts, :http, []))
+  defp create_record_body(params) do
+    with {:ok, params} <- params_map(params),
+         {:ok, repo} <- required_string(params, :repo),
+         {:ok, collection} <- required_string(params, :collection),
+         {:ok, record} <- required_map(params, :record),
+         {:ok, rkey} <- optional_param(params, :rkey, &(is_binary(&1) and byte_size(&1) <= 15)),
+         {:ok, validate} <- optional_param(params, :validate, &is_boolean/1),
+         {:ok, swap_commit} <- optional_param(params, :swap_commit, &is_binary/1) do
+      body = %{"repo" => repo, "collection" => collection, "record" => wire_map(record)}
+      body = maybe_put(body, "rkey", rkey)
+      body = maybe_put(body, "validate", validate)
+      body = maybe_put(body, "swapCommit", swap_commit)
+      {:ok, body}
     end
   end
 
-  # String collections pass through as-is. Known Bluesky NSIDs keep the
-  # built-in validation; a caller-supplied schema always wins.
-  defp resolve_collection_and_record(%{collection: collection, record: record}, opts) do
-    case Keyword.get(opts, :schema) || Map.get(@builtin_schemas, collection) do
-      nil ->
-        {:ok, collection, record}
-
-      schema ->
-        with {:ok, record} <- Peri.validate(schema, record) do
-          {:ok, collection, record}
-        end
+  defp put_record_body(params) do
+    with {:ok, params} <- params_map(params),
+         {:ok, repo} <- required_string(params, :repo),
+         {:ok, collection} <- required_string(params, :collection),
+         {:ok, rkey} <- required_string(params, :rkey),
+         {:ok, record} <- required_map(params, :record),
+         {:ok, validate} <- optional_param(params, :validate, &is_boolean/1),
+         {:ok, swap_record} <- optional_param(params, :swap_record, &is_binary/1),
+         {:ok, swap_commit} <- optional_param(params, :swap_commit, &is_binary/1) do
+      body = %{"repo" => repo, "collection" => collection, "rkey" => rkey, "record" => wire_map(record)}
+      body = maybe_put(body, "validate", validate)
+      body = maybe_put(body, "swapRecord", swap_record)
+      body = maybe_put(body, "swapCommit", swap_commit)
+      {:ok, body}
     end
   end
 
-  defp atomize_keys(map) when is_map(map) do
-    Map.new(map, fn {key, value} -> {existing_atom(key), atomize_keys(value)} end)
+  defp params_map(params) when is_map(params), do: {:ok, params}
+
+  defp params_map(params) when is_list(params) do
+    if Keyword.keyword?(params) do
+      {:ok, Map.new(params)}
+    else
+      invalid_params(:expected_map_or_keyword_list)
+    end
   end
 
-  defp atomize_keys(list) when is_list(list), do: Enum.map(list, &atomize_keys/1)
-  defp atomize_keys(value), do: value
+  defp params_map(_params), do: invalid_params(:expected_map_or_keyword_list)
 
-  defp existing_atom(key) when is_atom(key), do: key
-
-  defp existing_atom(key) when is_binary(key) do
-    String.to_existing_atom(key)
-  rescue
-    ArgumentError -> key
+  defp required_string(params, key) do
+    case fetch_param(params, key) do
+      {:ok, value} when is_binary(value) and byte_size(value) > 0 -> {:ok, value}
+      {:ok, _value} -> invalid_params({:invalid, key})
+      :error -> invalid_params({:missing, key})
+    end
   end
 
-  defp existing_atom(key), do: key
+  defp required_map(params, key) do
+    case fetch_param(params, key) do
+      {:ok, value} when is_map(value) -> {:ok, value}
+      {:ok, _value} -> invalid_params({:invalid, key})
+      :error -> invalid_params({:missing, key})
+    end
+  end
+
+  defp optional_param(params, key, valid?) do
+    case fetch_param(params, key) do
+      {:ok, value} ->
+        if valid?.(value), do: {:ok, value}, else: invalid_params({:invalid, key})
+
+      :error ->
+        {:ok, nil}
+    end
+  end
+
+  defp fetch_param(params, key) do
+    case Map.fetch(params, key) do
+      {:ok, value} -> {:ok, value}
+      :error -> Map.fetch(params, Atom.to_string(key))
+    end
+  end
+
+  defp invalid_params(reason), do: {:error, {:invalid_params, reason}}
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   defp wire_map(map) when is_map(map) do
     Map.new(map, fn {key, value} -> {wire_key(key), wire_map(value)} end)
@@ -280,7 +282,7 @@ defmodule ProtoRune.Atproto.Repo do
   defp wire_map(value), do: value
 
   defp wire_key(key) when is_atom(key), do: key |> Atom.to_string() |> camelize()
-  defp wire_key(key) when is_binary(key), do: camelize(key)
+  defp wire_key(key) when is_binary(key), do: key
   defp wire_key(key), do: key
 
   defp camelize(key) do

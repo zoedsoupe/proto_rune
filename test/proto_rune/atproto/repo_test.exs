@@ -52,111 +52,59 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert body["record"] == %{"$type" => "com.example.thing", "anything" => "goes"}
     end
 
-    test "known bsky NSID validates against the built-in schema and passes through" do
+    test "string keys are accepted and string record keys pass through unchanged" do
       http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"})
 
-      record = %{
-        "$type": "app.bsky.feed.post",
-        text: "hello",
-        created_at: DateTime.to_iso8601(DateTime.utc_now())
-      }
+      record = %{"nested_value" => %{"arbitrary" => [true, 42]}}
 
       assert {:ok, _} =
                Repo.create_record(
                  @session,
                  %{
-                   repo: "did:plc:test",
-                   collection: "app.bsky.feed.post",
-                   record: record
+                   "repo" => "did:plc:test",
+                   "collection" => "app.bsky.feed.post",
+                   "record" => record
                  },
                  http: http
                )
 
       assert_received {:request, :post, _url, opts}
-      assert Keyword.fetch!(opts, :json)["collection"] == "app.bsky.feed.post"
+      body = Keyword.fetch!(opts, :json)
+      assert body["collection"] == "app.bsky.feed.post"
+      assert body["record"] == record
+      assert is_binary(JSON.encode!(body))
     end
 
-    test "atom collection is rejected by the params schema and makes no request" do
-      http = stub_json(self(), %{})
-
-      assert {:error, _} =
-               Repo.create_record(
-                 @session,
-                 %{
-                   repo: "did:plc:test",
-                   collection: :post,
-                   record: %{}
-                 },
-                 http: http
-               )
-
-      refute_received {:request, _, _, _}
-    end
-
-    test "string form of a known bsky NSID still gets the built-in validation" do
-      http = stub_json(self(), %{})
-
-      assert {:error, _} =
-               Repo.create_record(
-                 @session,
-                 %{
-                   repo: "did:plc:test",
-                   collection: "app.bsky.feed.post",
-                   record: %{"$type": "app.bsky.feed.post"}
-                 },
-                 http: http
-               )
-
-      refute_received {:request, _, _, _}
-    end
-
-    test "schema option validates a custom collection record" do
+    test "accepts keyword params and camelizes atom record keys" do
       http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"})
 
-      schema = %{text: {:required, :string}}
-
       assert {:ok, _} =
                Repo.create_record(
                  @session,
-                 %{repo: "did:plc:test", collection: "com.example.thing", record: %{text: "hi"}},
-                 schema: schema,
+                 [repo: "did:plc:test", collection: "com.example.thing", record: %{custom_flag: true}],
                  http: http
                )
 
       assert_received {:request, :post, _url, opts}
-      assert Keyword.fetch!(opts, :json)["collection"] == "com.example.thing"
+      assert Keyword.fetch!(opts, :json)["record"] == %{"customFlag" => true}
     end
 
-    test "schema option returns the Peri error and makes no request on invalid records" do
+    test "invalid params are rejected before making a request" do
       http = stub_json(self(), %{})
 
-      schema = %{text: {:required, :string}}
+      invalid_params = [
+        %{repo: "did:plc:test", collection: :post, record: %{}},
+        %{collection: "com.example.thing", record: %{}},
+        %{repo: "did:plc:test", collection: "com.example.thing", record: []},
+        %{repo: "did:plc:test", collection: "com.example.thing", record: %{}, validate: "false"},
+        %{repo: "did:plc:test", collection: "com.example.thing", record: %{}, rkey: "1234567890123456"}
+      ]
 
-      assert {:error, _} =
-               Repo.create_record(
-                 @session,
-                 %{repo: "did:plc:test", collection: "com.example.thing", record: %{}},
-                 schema: schema,
-                 http: http
-               )
+      for params <- invalid_params do
+        assert {:error, {:invalid_params, _reason}} = Repo.create_record(@session, params, http: http)
+      end
 
       refute_received {:request, _, _, _}
-    end
-
-    test "schema option overrides the built-in validation for known collections" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"})
-
-      schema = %{text: {:required, :string}}
-
-      assert {:ok, _} =
-               Repo.create_record(
-                 @session,
-                 %{repo: "did:plc:test", collection: "app.bsky.feed.post", record: %{text: "no dollar type needed"}},
-                 schema: schema,
-                 http: http
-               )
-
-      assert_received {:request, :post, _url, _opts}
     end
 
     test "optional params keep the same camelized wire keys" do
@@ -183,6 +131,22 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert body["rkey"] == "abc"
       assert body["validate"] == false
       assert body["swapCommit"] == "bafyrei123"
+    end
+
+    test "accepts a Client struct" do
+      client = %ProtoRune.Client{service: "https://pds.test", session: @session}
+      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"})
+
+      assert {:ok, _} =
+               Repo.create_record(
+                 client,
+                 %{repo: "did:plc:test", collection: "com.example.thing", record: %{}},
+                 http: http
+               )
+
+      assert_received {:request, :post, url, opts}
+      assert url =~ "com.atproto.repo.createRecord"
+      assert auth_header(opts) == "Bearer token123"
     end
   end
 
@@ -214,75 +178,43 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert body["record"] == %{"$type" => "com.example.thing", "anything" => "goes"}
     end
 
-    test "atom collection is rejected by the params schema and makes no request" do
-      http = stub_json(self(), %{})
-
-      assert {:error, _} =
-               Repo.put_record(
-                 @session,
-                 %{
-                   repo: "did:plc:test",
-                   collection: :post,
-                   rkey: "abc",
-                   record: %{}
-                 },
-                 http: http
-               )
-
-      refute_received {:request, _, _, _}
-    end
-
-    test "string form of a known bsky NSID still gets the built-in validation" do
-      http = stub_json(self(), %{})
-
-      assert {:error, _} =
-               Repo.put_record(
-                 @session,
-                 %{
-                   repo: "did:plc:test",
-                   collection: "app.bsky.feed.post",
-                   rkey: "abc",
-                   record: %{"$type": "app.bsky.feed.post"}
-                 },
-                 http: http
-               )
-
-      refute_received {:request, _, _, _}
-    end
-
-    test "schema option validates a custom collection record" do
+    test "string keys are accepted" do
       http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"})
 
-      schema = %{text: {:required, :string}}
+      record = %{"arbitrary" => %{"nested" => [1, true]}}
 
       assert {:ok, _} =
                Repo.put_record(
                  @session,
                  %{
-                   repo: "did:plc:test",
-                   collection: "com.example.thing",
-                   rkey: "self",
-                   record: %{text: "hi"}
+                   "repo" => "did:plc:test",
+                   "collection" => "com.example.thing",
+                   "rkey" => "self",
+                   "record" => record
                  },
-                 schema: schema,
                  http: http
                )
 
-      assert_received {:request, :post, _url, _opts}
+      assert_received {:request, :post, _url, opts}
+      body = Keyword.fetch!(opts, :json)
+      assert body["record"] == record
+      assert is_binary(JSON.encode!(body))
     end
 
-    test "schema option returns the Peri error and makes no request on invalid records" do
+    test "invalid params are rejected before making a request" do
       http = stub_json(self(), %{})
 
-      schema = %{text: {:required, :string}}
+      invalid_params = [
+        %{repo: "did:plc:test", collection: :post, rkey: "abc", record: %{}},
+        %{collection: "com.example.thing", rkey: "abc", record: %{}},
+        %{repo: "did:plc:test", collection: "com.example.thing", record: %{}},
+        %{repo: "did:plc:test", collection: "com.example.thing", rkey: "abc", record: []},
+        %{repo: "did:plc:test", collection: "com.example.thing", rkey: "abc", record: %{}, validate: 1}
+      ]
 
-      assert {:error, _} =
-               Repo.put_record(
-                 @session,
-                 %{repo: "did:plc:test", collection: "com.example.thing", rkey: "self", record: %{}},
-                 schema: schema,
-                 http: http
-               )
+      for params <- invalid_params do
+        assert {:error, {:invalid_params, _reason}} = Repo.put_record(@session, params, http: http)
+      end
 
       refute_received {:request, _, _, _}
     end
@@ -310,6 +242,22 @@ defmodule ProtoRune.Atproto.RepoTest do
       body = Keyword.fetch!(opts, :json)
       assert body["swapRecord"] == "bafy123"
       assert body["swapCommit"] == "bafyrei123"
+    end
+
+    test "accepts a Client struct" do
+      client = %ProtoRune.Client{service: "https://pds.test", session: @session}
+      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"})
+
+      assert {:ok, _} =
+               Repo.put_record(
+                 client,
+                 %{repo: "did:plc:test", collection: "com.example.thing", rkey: "self", record: %{}},
+                 http: http
+               )
+
+      assert_received {:request, :post, url, opts}
+      assert url =~ "com.atproto.repo.putRecord"
+      assert auth_header(opts) == "Bearer token123"
     end
   end
 
@@ -342,6 +290,40 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert_received {:request, :get, url, opts}
       assert url =~ "com.atproto.repo.getRecord"
       assert auth_header(opts) == nil
+    end
+
+    test "accepts a Client struct" do
+      client = %ProtoRune.Client{service: "https://pds.test", session: @session}
+      http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"})
+
+      assert {:ok, _} =
+               Repo.get_record(
+                 client,
+                 %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},
+                 http: http
+               )
+
+      assert_received {:request, :get, url, opts}
+      assert url =~ "com.atproto.repo.getRecord"
+      assert auth_header(opts) == "Bearer token123"
+    end
+  end
+
+  describe "delete_record" do
+    test "accepts a Client struct" do
+      client = %ProtoRune.Client{service: "https://pds.test", session: @session}
+      http = stub_json(self(), %{})
+
+      assert {:ok, _} =
+               Repo.delete_record(
+                 client,
+                 %{repo: "did:plc:test", collection: "app.bsky.feed.post", rkey: "abc"},
+                 http: http
+               )
+
+      assert_received {:request, :post, url, opts}
+      assert url =~ "com.atproto.repo.deleteRecord"
+      assert auth_header(opts) == "Bearer token123"
     end
   end
 
