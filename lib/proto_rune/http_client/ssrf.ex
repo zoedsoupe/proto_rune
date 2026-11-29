@@ -36,6 +36,27 @@ defmodule ProtoRune.HTTPClient.SSRF do
     the resolved address to the TLS layer.
   * There is no cap on the response size here; the fetches read bodies
     that are DID documents, and `ProtoRune.HTTPClient` bounds nothing.
+
+  See the [ATProto OAuth SSRF guidance](https://atproto.com/specs/oauth#ssrf).
+
+  ## Invariants and failures
+
+  URL-derived fetches must use HTTPS, and every redirect target must also be
+  HTTPS and pass the same address check. When `refuse_private_addresses` is
+  enabled, private, loopback, link-local, and other unroutable addresses are
+  refused before a request is made. The option is off by default, so callers
+  handling untrusted identifiers must enable it where the deployment
+  requires private-address refusal.
+
+  `get/2` returns `{:error, reason}` for an invalid scheme, refused address,
+  invalid redirect, excess redirects, or transport failure. HTTP status
+  codes, including non-2xx responses, remain in a successful response for
+  the caller to interpret.
+
+  ## Example
+
+      {:ok, response} =
+        ProtoRune.HTTPClient.SSRF.get(url, refuse_private_addresses: true)
   """
 
   alias ProtoRune.HTTPClient

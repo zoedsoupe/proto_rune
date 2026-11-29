@@ -1,11 +1,5 @@
 defmodule ProtoRune.HTTPClient.Backoff do
-  @moduledoc """
-  Pure helpers to compute retry delays for rate limited (HTTP 429) responses.
-
-  The delay grows exponentially per attempt and is capped by a maximum. When
-  the server sends a `Retry-After` header, its value takes precedence over the
-  computed backoff.
-  """
+  @moduledoc false
 
   @doc """
   Computes the delay in milliseconds to wait before the given retry attempt.

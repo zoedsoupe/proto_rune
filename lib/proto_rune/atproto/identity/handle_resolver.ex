@@ -5,6 +5,28 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
   Implements the handle resolution specification from AT Protocol:
   - DNS TXT record lookup at _atproto.<handle>
   - HTTPS lookup at https://<handle>/.well-known/atproto-did
+
+  See the [ATProto handle specification](https://atproto.com/specs/handle).
+
+  ## Invariants and wire format
+
+  DNS resolution searches TXT records at `_atproto.<handle>` for a value
+  beginning with `did=`. HTTPS resolution fetches the plain-text value from
+  `https://<handle>/.well-known/atproto-did`. The HTTPS request uses the
+  guarded URL fetcher; the handle is the domain name in the request.
+
+  ## Boundaries and failures
+
+  `resolve_dns/2` and `resolve_https/2` return `{:ok, did}` or
+  `{:error, reason}` for missing records, invalid responses, timeout, and
+  network failure. These methods return the DID value; callers that need to
+  establish the handle-to-DID relationship must also apply the DID document
+  checks required by their identity flow. HTTPS private-address refusal is
+  controlled by the SSRF client's `refuse_private_addresses` option.
+
+  ## Example
+
+      {:ok, did} = ProtoRune.Atproto.Identity.HandleResolver.resolve_dns("alice.example")
   """
 
   alias ProtoRune.HTTPClient.SSRF

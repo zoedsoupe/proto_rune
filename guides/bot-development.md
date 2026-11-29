@@ -1,177 +1,187 @@
 # Bot Development
 
-`ProtoRune.Bot` is an OTP-based framework for event-driven bots that react to notifications. Bots are processes, so they fit into your supervision tree like anything else.
+ProtoRune.Bot is a behaviour for implementing event handlers. ProtoRune.Bot.Consumer owns the bot state. ProtoRune.Bot.Poller polls notifications and sends events to a handler. A bot does not log in itself. Build a ProtoRune.Client from a session and provide it to the poller.
 
-## A bot
+## Implementing a bot
 
-```elixir
+A bot module implements handle_event/2. The callback receives an event tuple and the current state, then returns the next state.
+
+~~~elixir
 defmodule GreeterBot do
-  use ProtoRune.Bot,
-    name: __MODULE__,
-    strategy: :polling
+  @behaviour ProtoRune.Bot
 
   require Logger
 
   @impl true
-  def get_identifier, do: System.get_env("BOT_IDENTIFIER")
+  def init(opts), do: {:ok, opts}
 
   @impl true
-  def get_password, do: System.get_env("BOT_PASSWORD")
-
-  @impl true
-  def handle_event(:mention, payload) do
-    Logger.info("Mentioned by #{payload.thread.post.author.handle}")
-    {:ok, :handled}
+  def handle_event({:mention, payload}, state) do
+    handle = get_in(payload, ["thread", "post", "author", "handle"])
+    Logger.info("Mentioned by #{inspect(handle)}")
+    {:ok, state}
   end
 
-  def handle_event(_event, _payload), do: {:ok, :ignored}
+  @impl true
+  def handle_event({_event, _payload}, state), do: {:ok, state}
 end
-```
+~~~
 
-```elixir
-{:ok, pid} = GreeterBot.start_link()
-```
+init/1 is optional. When implemented, it receives init_opts from the Consumer and returns {:ok, state} or {:error, reason}. handle_event/2 may return {:ok, new_state}, :ok, or {:error, reason}.
 
-## Options
+## Polling notifications
 
-Required:
+Start a Consumer for the bot and a Poller with an authenticated client. The poller accepts a session or a ProtoRune.Client. Its handler accepts an event tuple.
 
-- `:name`: module name or atom
-- `:strategy`: `:polling`, `:firehose` or `:jetstream` (see below)
+~~~elixir
+alias ProtoRune.Bot.Consumer
+alias ProtoRune.Bot.Poller
+alias ProtoRune.Client
 
-Optional:
+{:ok, session} =
+  ProtoRune.login(
+    System.fetch_env!("BSKY_HANDLE"),
+    System.fetch_env!("BSKY_APP_PASSWORD")
+  )
 
-- `:service`: PDS URL (default `"https://bsky.social"`)
-- `:identifier` / `:password`: instead of the callbacks
-- `:polling`: polling config (below)
-- `:firehose` / `:jetstream`: stream configs (below)
+client = Client.new(session)
 
-## Callbacks
+children = [
+  {Consumer, bot: GreeterBot, name: MyApp.GreeterConsumer},
+  {Poller,
+   client: client,
+   interval: 30,
+   process_from: NaiveDateTime.utc_now(),
+   name: MyApp.GreeterPoller,
+   handler: fn event ->
+     Consumer.handle_event(MyApp.GreeterConsumer, event)
+   end}
+]
 
-- `get_identifier/0`: login handle or email
-- `get_password/0`: app password
-- `handle_event/2`: returns `{:ok, term}` or `{:error, term}`
-- `handle_event/3`: same as `handle_event/2`, plus the bot's session as the
-  third argument, for handlers that need to call the API
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+~~~
 
-Get credentials from env vars, never hardcode them.
+interval is measured in seconds. process_from sets the notification timestamp before which events are ignored. The poller requests the first notifications page each cycle. Keep the interval short enough for the volume of notifications the account receives. Rate-limited requests use increasing delays capped at five minutes.
 
-## Events
+## Notification events
 
-Dispatched from notifications:
+The poller emits these events:
 
 | Event | Payload |
 |---|---|
-| `:mention` | `payload.thread.post` with the mentioning post |
-| `:reply` | `payload.thread.post` with the reply |
-| `:like` | `payload.user`, `payload.subject` |
-| `:repost` | `payload.user`, `payload.post` |
-| `:follow` | `payload.user` |
-| `:quote` | `payload.thread` |
-| `:error` | `payload.reason` |
+| :mention, :reply, :quote | XRPC getPostThread response map |
+| :like | Map with uri, user, and subject |
+| :repost | Map with uri, user, and post |
+| :follow | Map with uri and user |
+| :error | Map with reason |
 
-## Polling
+The notification response maps use string keys. The poller adds atom-keyed fields such as uri and user to the wrapper maps for like, repost, and follow events.
 
-```elixir
-defmodule MyBot do
-  use ProtoRune.Bot,
-    name: __MODULE__,
-    strategy: :polling,
-    polling: %{
-      interval: 30,                          # seconds between polls (default 5)
-      process_from: ~N[2024-01-01 00:00:00]  # ignore notifications before this (default: now)
-    }
+## Handling API calls
 
-  # callbacks...
+The Consumer owns bot state, while API credentials belong in a ProtoRune.Client or session used by the handler. One option is to keep the client in the bot state passed to init_opts:
+
+~~~elixir
+defmodule ResponderBot do
+  @behaviour ProtoRune.Bot
+
+  @impl true
+  def init(opts), do: {:ok, opts}
+
+  @impl true
+  def handle_event({:mention, payload}, %{client: client} = state) do
+    post = get_in(payload, ["thread", "post"])
+    parent_uri = post["uri"]
+    parent_cid = post["cid"]
+    root =
+      get_in(post, ["record", "reply", "root"]) ||
+        %{"uri" => parent_uri, "cid" => parent_cid}
+
+    result =
+      ProtoRune.XRPC.post(client, "com.atproto.repo.createRecord",
+        json: %{
+          "repo" => ProtoRune.Session.did(client.session),
+          "collection" => "app.bsky.feed.post",
+          "record" => %{
+            "$type" => "app.bsky.feed.post",
+            "text" => "Thanks for the mention!",
+            "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+            "reply" => %{
+              "root" => root,
+              "parent" => %{"uri" => parent_uri, "cid" => parent_cid}
+            }
+          }
+        }
+      )
+
+    case result do
+      {:ok, _created} -> {:ok, state}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @impl true
+  def handle_event({_event, _payload}, state), do: {:ok, state}
 end
-```
+~~~
 
-The poller authenticates, fetches notifications, dispatches new ones as events, waits, repeats. On rate limiting it backs off exponentially, capped at 5 minutes. Only the first page of notifications is fetched per cycle, so keep `:interval` shorter than the time it takes notifications to pile up.
+Supply the client as Consumer init_opts:
+
+~~~elixir
+{ProtoRune.Bot.Consumer,
+ bot: ResponderBot,
+ init_opts: %{client: client},
+ name: MyApp.ResponderConsumer}
+~~~
 
 ## Streams
 
-The `:firehose` and `:jetstream` strategies stream repo events as they happen instead of polling:
+ProtoRune.Stream supports firehose and Jetstream events. Select the protocol and provide a handler. Jetstream can filter events by collection and DID. The returned event is a ProtoRune.Stream.Event struct.
 
-- `:firehose` (`ProtoRune.Bot.Firehose`) subscribes to the entire network and decodes every CAR block of every commit, with no backpressure: every operation is sent to your handler serially. Use it only with fast handlers.
-- `:jetstream` (`ProtoRune.Bot.Jetstream`) connects to a Jetstream instance, which filters server-side (`wanted_collections` / `wanted_dids`) and ships plain JSON text frames. It is the right default for bots doing real work per event.
+~~~elixir
+{:ok, stream_pid} =
+  ProtoRune.Stream.start_link(
+    protocol: :jetstream,
+    wanted_collections: ["app.bsky.feed.post"],
+    handler: fn event ->
+      if ProtoRune.Stream.Event.collection?(event, "app.bsky.feed.post") do
+        IO.inspect({event.did, event.type, event.ops})
+      end
+    end,
+    on_cursor: &MyApp.CursorStore.save/1
+  )
+~~~
 
-```elixir
-defmodule MyBot do
-  use ProtoRune.Bot,
-    name: __MODULE__,
-    strategy: :jetstream,
-    jetstream: %{
-      wanted_collections: ["app.bsky.feed.post"],  # default: all
-      wanted_dids: ["did:plc:..."]                 # default: all
-    }
+Pass a cursor when reconnecting to resume from a saved position. The stream reconnects automatically by default. Firehose uses binary frames. Jetstream uses text frames and supports wanted_collections and wanted_dids filters.
 
-  # callbacks...
-end
-```
+A stream can send events to a Consumer by dispatching them as stream events:
 
-Both dispatch `:commit` events (one per repository operation, with `:repo`, `:rev`, `:seq`, `:time`, `:action`, `:path`, `:cid` and `:record`) plus stream-level events (`:identity`, `:account`).
+~~~elixir
+{:ok, stream_pid} =
+  ProtoRune.Stream.start_link(
+    protocol: :jetstream,
+    wanted_collections: ["app.bsky.feed.post"],
+    handler: fn event ->
+      ProtoRune.Bot.Consumer.handle_event(MyApp.GreeterConsumer, {:stream, event})
+    end
+  )
+~~~
 
-## Responding to events
+## Testing handlers
 
-Implement `handle_event/3` when your handler needs the session:
+Bot callbacks are plain functions and can be tested with event tuples and string-keyed XRPC response maps:
 
-```elixir
-@impl true
-def handle_event(:follow, payload, session) do
-  {:ok, _} = ProtoRune.Bsky.follow(session, payload.user.did)
-  {:ok, :followed_back}
-end
-
-def handle_event(event, payload, _session), do: handle_event(event, payload)
-```
-
-The session passed in is the bot's authenticated session, kept fresh by the server. `handle_event/2` keeps working for handlers that never call the API.
-
-## Supervision
-
-```elixir
-children = [
-  GreeterBot,
-  ResponderBot
-]
-
-Supervisor.start_link(children, strategy: :one_for_one, name: MyApp.Supervisor)
-```
-
-The generated `child_spec/1` uses the bot's `:name` as the child id, so each bot module in the example runs as its own supervised child. A crashed bot is restarted automatically.
-
-## Error handling in handlers
-
-Return `{:ok, _}` even on failure so one bad event doesn't stop the bot:
-
-```elixir
-@impl true
-def handle_event(:mention, payload) do
-  case process_mention(payload) do
-    {:ok, result} -> {:ok, result}
-    {:error, reason} ->
-      Logger.error("Failed to process mention: #{inspect(reason)}")
-      {:ok, :failed}
-  end
-end
-```
-
-## Testing
-
-Handlers are plain functions, test them with mock payloads:
-
-```elixir
-test "responds to mentions" do
-  payload = %{
-    thread: %{
-      post: %{
-        uri: "at://test/post/123",
-        author: %{handle: "alice.bsky.social"},
-        record: %{text: "Hello @bot"}
-      }
+~~~elixir
+payload = %{
+  "thread" => %{
+    "post" => %{
+      "uri" => "at://did:plc:test/app.bsky.feed.post/123",
+      "cid" => "bafytest",
+      "author" => %{"handle" => "alice.bsky.social"},
+      "record" => %{"text" => "Hello"}
     }
   }
+}
 
-  assert {:ok, :replied} = GreeterBot.handle_event(:mention, payload)
-end
-```
+assert {:ok, state} = GreeterBot.handle_event({:mention, payload}, %{})
+~~~

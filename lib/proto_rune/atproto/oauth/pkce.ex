@@ -6,6 +6,28 @@ defmodule ProtoRune.Atproto.OAuth.PKCE do
   `:crypto`. The code verifier is a high-entropy random string sent to the
   token endpoint, while the code challenge is its SHA-256 hash sent during
   the authorization request.
+
+  See the [ATProto OAuth PKCE rules](https://atproto.com/specs/oauth#pkce).
+
+  ## Invariants and wire format
+
+  This module uses S256 only: the challenge is unpadded base64url of the
+  SHA-256 digest of the verifier. `generate_verifier/0` starts with 32
+  cryptographically secure random bytes and base64url-encodes them. The
+  verifier is kept for the token exchange; the challenge is sent in the
+  authorization request.
+
+  ## Boundaries and failures
+
+  These helpers do not store or transmit verifier material. They accept a
+  binary verifier and return direct strings, not tagged error tuples. The
+  caller must retain the generated verifier for the matching authorization
+  transaction and send the matching S256 challenge.
+
+  ## Example
+
+      {verifier, challenge} = ProtoRune.Atproto.OAuth.PKCE.generate()
+      ^challenge = ProtoRune.Atproto.OAuth.PKCE.challenge(verifier)
   """
 
   @verifier_bytes 32

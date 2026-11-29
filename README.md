@@ -5,9 +5,13 @@
 [![Hex downloads](https://img.shields.io/hexpm/dt/proto_rune.svg)](https://hex.pm/packages/proto_rune)
 [![License](https://img.shields.io/hexpm/l/proto_rune.svg)](https://github.com/zoedsoupe/proto_rune/blob/main/LICENSE)
 
-An Elixir SDK for the AT Protocol. Build your own atproto apps: custom lexicons, your own collections on the user's PDS, OAuth, identity resolution, repo sync. The Bluesky API comes along for the ride. Sessions are explicit, so there is no hidden global state to hunt down at 3am.
+<!-- MDOC !-->
+
+ProtoRune is an Elixir SDK for AT Protocol and Bluesky. It provides explicit clients and sessions, XRPC calls, repository and identity operations, OAuth, event streams, and bot process components.
 
 ## Installation
+
+Add ProtoRune to the dependencies in `mix.exs`:
 
 ```elixir
 def deps do
@@ -17,183 +21,207 @@ def deps do
 end
 ```
 
+Finch is an optional dependency. Add it when using a pooled Finch adapter:
+
+```elixir
+{:finch, "~> 0.24"}
+```
+
 ## Quick start
 
-Login with a handle and an [app password](https://bsky.app/settings/app-passwords), then post:
+Simple requests use Erlang's `:httpc` adapter by default. No ProtoRune process or application supervisor is required.
 
 ```elixir
-{:ok, session} = ProtoRune.login("you.bsky.social", "your-app-password")
+{:ok, session} =
+  ProtoRune.login("alice.bsky.social", "your-app-password", [])
 
 {:ok, post} = ProtoRune.Bsky.post(session, "Hello from Elixir!")
-```
 
-Everything takes the session as the first argument:
+client = ProtoRune.Client.new(session, [])
 
-```elixir
-{:ok, timeline} = ProtoRune.Bsky.get_timeline(session, limit: 20)
-{:ok, like} = ProtoRune.Bsky.like(session, post.uri, post.cid)
-{:ok, repost} = ProtoRune.Bsky.repost(session, post.uri, post.cid)
-{:ok, follow} = ProtoRune.Bsky.follow(session, "alice.bsky.social")
-{:ok, did} = ProtoRune.resolve_handle("alice.bsky.social")
-{:ok, doc} = ProtoRune.resolve_did("did:plc:abc123xyz")
-```
+{:ok, timeline} =
+  ProtoRune.XRPC.get(client, "app.bsky.feed.getTimeline",
+    params: %{"limit" => 10}
+  )
 
-## Sessions
-
-A session holds the tokens and account info. There are two kinds: app password sessions and OAuth sessions (PAR, PKCE and DPoP, no JWT dependency). Access tokens expire; refresh when needed:
-
-```elixir
-{:ok, fresh_session} = ProtoRune.refresh_session(session)
-```
-
-For long-running apps, `ProtoRune.SessionManager` keeps a session fresh and persists each rotation encrypted. See the [authentication guide](guides/authentication.md).
-
-## Error handling
-
-Everything returns tagged tuples:
-
-```elixir
-case ProtoRune.login(identifier, password) do
-  {:ok, session} -> ProtoRune.Bsky.post(session, "Success!")
-  {:error, reason} -> IO.puts("Login failed: #{inspect(reason)}")
-end
-```
-
-## Building on atproto
-
-Bluesky's `app.bsky.*` collections are just lexicons, and your app can define its own the same way. Records live on the user's PDS under your NSID. Load your lexicon JSON at runtime and pass its schema to Repo writes for validation:
-
-```elixir
-vendored_files =
-  Path.wildcard(Path.join(ProtoRune.Lexicon.vendored_dir(), "**/*.json"))
-
-host_files = Path.wildcard("priv/my_lexicons/**/*.json")
-
-# load/1 replaces the registry, so include both sets when you need both.
-:ok = ProtoRune.Lexicon.load(vendored_files ++ host_files)
-{:ok, schema} = ProtoRune.Lexicon.schema_for("blog.myapp.post")
-
-{:ok, %{uri: uri}} =
-  ProtoRune.Atproto.Repo.create_record(
-    session,
-    %{
-      repo: ProtoRune.Session.did(session),
-      collection: "blog.myapp.post",
-      record: %{
-        :"$type" => "blog.myapp.post",
-        title: "hello atproto",
-        :"createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+{:ok, created_record} =
+  ProtoRune.XRPC.post(client, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => %{
+        "$type" => "app.bsky.feed.post",
+        "text" => "Posted with XRPC",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
       }
-    },
-    schema: schema
+    }
   )
 ```
 
-Lexicon-derived schemas use atom keys that preserve the JSON property spelling, such as `:"createdAt"`. This differs from high-level Bluesky helpers, which accept Elixir-style keys such as `:created_at`; Repo validates custom records before converting keys for the wire.
+`ProtoRune.login/3` authenticates with an app password. `ProtoRune.Bsky.post/2` is a Bluesky helper. `ProtoRune.Client.new/2` builds a client for direct XRPC calls. `ProtoRune.XRPC.get/3` and `ProtoRune.XRPC.post/3` return decoded JSON as plain maps with string keys, for example `timeline["feed"]`.
 
-Drop lower when you need to: `ProtoRune.Atproto.Repo` for record CRUD with optimistic concurrency, `ProtoRune.Atproto.Sync` to download and verify repository checkouts (CAR files, signed commits), `ProtoRune.Atproto.Identity` for handle/DID resolution, and the XRPC layer for endpoints with no generated module. See the guides for [custom lexicons](guides/custom-lexicons.md), [repository operations](guides/repository-operations.md) and [XRPC](guides/xrpc.md).
+## Optional OTP supervision
+
+For pooled HTTP requests or shared process configuration, add a ProtoRune instance to the application's supervision tree:
+
+```elixir
+children = [
+  {ProtoRune, name: MyApp.Bsky, finch: true}
+]
+```
+
+With `finch: true`, the instance starts a Finch pool. To use a Finch process started by the application instead, configure `finch: MyApp.Finch` and start that pool in the application's supervision tree. Finch must be included in the application dependencies for either Finch option.
+
+Pass the instance name to requests through a client or request options:
+
+```elixir
+client = ProtoRune.Client.new(session, instance: MyApp.Bsky)
+
+{:ok, profile} =
+  ProtoRune.XRPC.get(client, "app.bsky.actor.getProfile",
+    params: %{"actor" => "alice.bsky.social"}
+  )
+```
+
+The `instance:` option selects the supervised HTTP configuration. ProtoRune does not require global `Application.get_env/2` configuration for instances.
+
+## Sessions and OAuth
+
+App-password sessions are created with `ProtoRune.login/3`. OAuth uses `ProtoRune.Atproto.OAuth` and an OAuth client with a public client metadata URL and registered redirect URI:
+
+```elixir
+{:ok, oauth_client} =
+  ProtoRune.Atproto.OAuth.Client.new(
+    client_id: "https://myapp.example.com/oauth/client-metadata.json",
+    redirect_uri: "https://myapp.example.com/oauth/callback"
+  )
+
+{:ok, authorization_url, pending} =
+  ProtoRune.Atproto.OAuth.authorization_url(oauth_client, "alice.bsky.social")
+```
+
+Redirect the user to `authorization_url`, retain `pending` for the callback, and pass the callback parameters to `ProtoRune.Atproto.OAuth.exchange_code/4` to obtain an OAuth session. OAuth uses PAR, PKCE, and DPoP. OAuth sessions store their `client_id`, so `ProtoRune.refresh_session/2` does not need a `:client` option unless overriding client metadata.
+
+`ProtoRune.SessionManager` can refresh a session and notify the application when a session changes or is deleted:
+
+```elixir
+{
+  ProtoRune.SessionManager,
+  session: session,
+  instance: MyApp.Bsky,
+  on_update: &MyApp.Sessions.save/1,
+  on_delete: &MyApp.Sessions.delete/1
+}
+```
+
+The callbacks receive the new session and the account DID, respectively. For persistence integrated with the manager, implement the `ProtoRune.Session.Store` behaviour. It defines `get/2`, `put/3`, and `delete/2`; the host application chooses its storage and protection strategy.
+
+## Repository, sync, and identity
+
+`ProtoRune.Atproto.Repo` provides authenticated repository record operations. `ProtoRune.Atproto.Sync` provides public PDS sync calls, including CAR checkout downloads and verification. `ProtoRune.Atproto.Identity` resolves handles and DIDs.
+
+```elixir
+did = ProtoRune.Session.did(session)
+
+{:ok, record} =
+  ProtoRune.Atproto.Repo.create_record(session, %{
+    repo: did,
+    collection: "app.bsky.feed.post",
+    record: %{
+      "$type" => "app.bsky.feed.post",
+      "text" => "A repository record",
+      "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+    }
+  })
+
+{:ok, resolved_did} = ProtoRune.Atproto.Identity.resolve_handle("alice.bsky.social")
+{:ok, did_document} = ProtoRune.Atproto.Identity.resolve_did(resolved_did)
+
+pds_url = ProtoRune.Session.service_url(session)
+{:ok, car} = ProtoRune.Atproto.Sync.get_repo(pds_url, did)
+{:ok, checkout} = ProtoRune.Atproto.Sync.verify_checkout(car, did: did)
+```
 
 ## Rich text
+
+`ProtoRune.RichText` builds text with facets for links, mentions, and hashtags. It calculates facet byte offsets for the resulting post.
 
 ```elixir
 alias ProtoRune.RichText
 
-{:ok, rt} =
+{:ok, rich_text} =
   RichText.new()
-  |> RichText.text("Hello ")
-  |> RichText.mention("alice.bsky.social")
-  |> RichText.text("! Check out ")
-  |> RichText.link("ProtoRune", "https://github.com/zoedsoupe/proto_rune")
+  |> RichText.text("Read ")
+  |> RichText.link("the ProtoRune repository", "https://github.com/zoedsoupe/proto_rune")
   |> RichText.build()
 
-{:ok, post} = ProtoRune.Bsky.post(session, rt)
+{:ok, post} = ProtoRune.Bsky.post(session, rich_text)
 ```
 
-Byte offsets are calculated for you, mentions and links just work.
+## Event streams
+
+`ProtoRune.Stream` connects to either the AT Protocol firehose or Jetstream. The `on_cursor:` callback receives each delivered cursor so the application can persist it and pass it back as `cursor:` when restarting.
+
+```elixir
+owner = self()
+
+children = [
+  {ProtoRune.Stream,
+   protocol: :jetstream,
+   wanted_collections: ["app.bsky.feed.post"],
+   handler: fn event -> send(owner, {:stream_event, event}) end,
+   on_cursor: fn cursor -> send(owner, {:stream_cursor, cursor}) end}
+]
+
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+```
+
+Use `protocol: :firehose` for the firehose. Jetstream also accepts `wanted_collections:` and `wanted_dids:` filters.
 
 ## Bots
 
+`ProtoRune.Bot` is a behaviour. Implement `handle_event/2` and optionally `init/1`, then compose `ProtoRune.Bot.Consumer` with either `ProtoRune.Bot.Poller` or `ProtoRune.Stream` in the application's own supervisor.
+
 ```elixir
-defmodule GreeterBot do
-  use ProtoRune.Bot, name: __MODULE__, strategy: :polling
+defmodule MyApp.GreeterBot do
+  @behaviour ProtoRune.Bot
 
-  require Logger
+  @impl ProtoRune.Bot
+  def init(_opts), do: {:ok, %{}}
 
-  @impl true
-  def get_identifier, do: System.get_env("BOT_IDENTIFIER")
-
-  @impl true
-  def get_password, do: System.get_env("BOT_PASSWORD")
-
-  @impl true
-  def handle_event(:mention, payload) do
-    Logger.info("Mentioned by #{payload.thread.post.author.handle}")
-    {:ok, :handled}
+  @impl ProtoRune.Bot
+  def handle_event({:mention, payload}, state) do
+    IO.inspect(payload, label: "mention")
+    {:ok, state}
   end
 
-  def handle_event(_event, _payload), do: {:ok, :ignored}
+  def handle_event(_event, state), do: {:ok, state}
 end
 
-{:ok, _pid} = GreeterBot.start_link()
+client = ProtoRune.Client.new(session, [])
+
+children = [
+  {ProtoRune.Bot.Consumer, bot: MyApp.GreeterBot, name: MyApp.GreeterBot.Consumer},
+  {ProtoRune.Bot.Poller,
+   client: client,
+   handler: fn event ->
+     ProtoRune.Bot.Consumer.handle_event(MyApp.GreeterBot.Consumer, event)
+   end}
+]
+
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
 ```
 
-Bots are OTP processes with polling out of the box, so they fit into your supervision tree like anything else.
+To send stream events to the same consumer, use a `ProtoRune.Stream` child with a handler that calls `ProtoRune.Bot.Consumer.handle_event/2` with `{:stream, event}`. The consumer owns the bot state; the application owns the supervision tree and event source.
 
-## Security notes
+## Documentation
 
-Two transport behaviors are worth knowing about:
+The [API reference](https://hexdocs.pm/proto_rune) and guides cover [authentication](guides/authentication.md), [posting content](guides/posting-content.md), [bot development](guides/bot-development.md), [repository operations](guides/repository-operations.md), and [XRPC](guides/xrpc.md). The [Bluesky cheatsheet](guides/cheatsheets/bluesky.cheatmd) contains runnable snippets.
 
-**Identity fetches never follow redirects implicitly.** Fetches of
-stranger-chosen URLs (DID documents, well-known handle files, OAuth
-metadata) go through a guarded GET: absolute `https` redirects only,
-bounded hops, and each hop re-checked. Optionally they also refuse
-private, loopback, link-local and otherwise unroutable addresses, so a
-DID document published at a name that resolves to your internal network
-is refused instead of fetched. The address guard is off by default so a
-localhost PDS keeps working; turn it on for applications that resolve
-identity from untrusted input:
+Report issues at [github.com/zoedsoupe/proto_rune/issues](https://github.com/zoedsoupe/proto_rune/issues). Contributions are described in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-```elixir
-config :proto_rune, refuse_private_addresses: true
-
-# or per call:
-Identity.resolve_did(did, http: [refuse_private_addresses: true])
-```
-
-Known limits of the guard (same shape as the gaps in the module docs of
-`ProtoRune.HTTPClient.SSRF`): DNS answers are checked for A records
-only, and the address is resolved once here and again when the
-connection opens, so a name that changes answers between the two is not
-pinned.
-
-**HTTP runs on Finch.** The library supervises one named Finch pool
-(`ProtoRune.Finch`) started by `ProtoRune.Application`. It is added to
-your application's supervision tree automatically when you depend on
-`:proto_rune`; configure pool sizes through
-`config :proto_rune, ProtoRune.Finch, pools: %{...}` (see `Finch`).
-
-## Built with ProtoRune
-
-- [Quintal](https://quintal.blog.br) — a collective blogging platform on atproto, inspired by the old web: personal blogs, human writing, small communities, chronological forever. No engagement metrics, no ads; your data on your PDS. It uses ProtoRune for its own lexicons (prosas, recados, blogrolls) instead of the Bluesky API, which is exactly the point.
-
-## Docs
-
-Full API reference on [hexdocs.pm/proto_rune](https://hexdocs.pm/proto_rune). Guides:
-
-- [Authentication](guides/authentication.md) (app passwords, OAuth, token storage)
-- [Posting content](guides/posting-content.md) (rich text, replies, languages)
-- [Bot development](guides/bot-development.md)
-- [Repository operations](guides/repository-operations.md) (low-level record CRUD)
-- [Custom lexicons](guides/custom-lexicons.md)
-- [XRPC](guides/xrpc.md) (low-level API)
-- [Bluesky cheatsheet](guides/cheatsheets/bluesky.cheatmd) (runnable snippets)
-
-Issues: [github.com/zoedsoupe/proto_rune/issues](https://github.com/zoedsoupe/proto_rune/issues)
-
-## Contributing
-
-Fork, branch, write tests, `mix test`, `mix format`, open a PR. More details in [CONTRIBUTING.md](./CONTRIBUTING.md).
+<!-- MDOC !-->
 
 ## License
 
-MIT. Built with love by [@zoedsoupe](https://github.com/zoedsoupe).
+MIT. See [LICENSE](LICENSE).

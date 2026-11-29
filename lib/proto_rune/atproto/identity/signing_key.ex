@@ -1,5 +1,46 @@
 defmodule ProtoRune.Atproto.Identity.SigningKey do
-  @moduledoc false
+  @moduledoc """
+  Decodes and verifies the repository signing key advertised by an ATProto DID.
+
+  ## 1. Protocol role
+
+  Commit signatures are checked against the `#atproto` verification method
+  in the repository's DID document. This module extracts that key and
+  verifies the raw signature bytes. See
+  [ATProto cryptography](https://atproto.com/specs/cryptography).
+
+  ## 2. Invariants and wire format
+
+  The multibase/multicodec key encoding used by `did:key` is also used in
+  modern `Multikey` verification methods. This helper reads the method from
+  the DID document; it does not resolve a `did:key` identifier itself.
+  Modern `Multikey` methods use base58btc multibase (`z`) and a multicodec
+  prefix followed by a compressed SEC1 public point. The secp256k1 codec
+  value is `0xe7` (varint bytes `e7 01`); the P-256 codec value is `0x1200`
+  (varint bytes `80 24`). The compressed point is decompressed to the
+  uncompressed `04 || X || Y` form expected by OTP. Legacy verification
+  methods carry an uncompressed point and name the curve in their `type`.
+
+  ATProto signatures are fixed-width 64-byte `r || s` values. Signature
+  producers should normalize `s` to the low-S representative (`s <= n / 2`,
+  replacing `s` with `n - s` when needed) before emitting the wire value.
+  `verify/4` converts the received pair to DER for `:crypto.verify/5`; it
+  does not rewrite or enforce low-S values.
+
+  ## 3. Boundaries and failures
+
+  This module does not resolve a DID, fetch a DID document, or establish that
+  the document is trusted. The caller must obtain a trusted document and
+  check its identity against the commit. `from_did_doc/1` returns tagged
+  errors for a missing key, unsupported multibase or key type, and invalid
+  public-key shape. `verify/4` returns `false` for a signature with the wrong
+  length or one that fails cryptographic verification.
+
+  ## 4. Minimal example
+
+      {:error, :missing_signing_key} =
+        ProtoRune.Atproto.Identity.SigningKey.from_did_doc(%{})
+  """
 
   # Extraction and use of the repo signing key advertised in a DID
   # document's `#atproto` verification method. Modern Multikey methods

@@ -1,8 +1,6 @@
-# Bluesky with proto_rune
+# Bluesky with ProtoRune
 
-Common Bluesky tasks with the `ProtoRune` and `ProtoRune.Bsky` APIs.
-All authenticated calls take the `session` returned by `ProtoRune.login/3`
-as their first argument.
+Common Bluesky tasks using ProtoRune.XRPC and ProtoRune.Client. Authenticated XRPC calls take a session or client as their first argument. Query parameters, JSON request bodies, and decoded JSON responses use string-keyed maps.
 
 ## Credentials
 {:.col-2}
@@ -10,141 +8,167 @@ as their first argument.
 ### Environment variables
 
 | Variable | Purpose |
-| -------- | ------- |
-| `BSKY_HANDLE` | Your handle, e.g. `you.bsky.social` |
-| `BSKY_APP_PASSWORD` | An app password, not your main password |
-| `BSKY_SERVICE` | Optional PDS URL, defaults to `https://bsky.social` |
-
-Create app passwords at `https://bsky.app/settings/app-passwords`.
+|---|---|
+| BSKY_HANDLE | Handle, such as you.bsky.social |
+| BSKY_APP_PASSWORD | App password, not the account password |
+| BSKY_SERVICE | Optional PDS service URL |
 
 ### Logging in
 
-```elixir
+~~~elixir
 {:ok, session} =
   ProtoRune.login(
     System.fetch_env!("BSKY_HANDLE"),
-    System.fetch_env!("BSKY_APP_PASSWORD")
+    System.fetch_env!("BSKY_APP_PASSWORD"),
+    service: System.get_env("BSKY_SERVICE", "https://bsky.social")
   )
 
-session.handle # => "you.bsky.social"
-session.did    # => "did:plc:..."
-
-# Or through the behaviour accessors (work for OAuth sessions too):
+ProtoRune.Session.handle(session)
 ProtoRune.Session.did(session)
-```
+~~~
 
-Refresh an expired session with `ProtoRune.refresh_session/1`.
-
-## Posting
+## XRPC
 {:.col-2}
 
-### Simple post
+### Read a profile
 
-```elixir
-{:ok, post} = ProtoRune.post(session, "Hello Bluesky!")
+~~~elixir
+{:ok, profile} =
+  ProtoRune.XRPC.get(session, "app.bsky.actor.getProfile",
+    params: %{"actor" => "alice.bsky.social"}
+  )
 
-post.uri # => "at://did:plc:.../app.bsky.feed.post/..."
-post.cid # => "bafy..."
-```
+profile["handle"]
+~~~
 
-Options: `:langs` (omitted when not given), `:reply_to` (an AT-URI),
-`:created_at` (default `DateTime.utc_now()`).
+### Create a post
 
-### Rich text post
+~~~elixir
+{:ok, post} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => %{
+        "$type" => "app.bsky.feed.post",
+        "text" => "Hello Bluesky!",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+        "langs" => ["en"]
+      }
+    }
+  )
 
-```elixir
-alias ProtoRune.RichText
+post["uri"]
+post["cid"]
+~~~
 
-{:ok, rt} =
-  RichText.new()
-  |> RichText.text("Hello ")
-  |> RichText.mention("alice.bsky.social")
-  |> RichText.text("! Check out ")
-  |> RichText.link("proto_rune", "https://github.com/zoedsoupe/proto_rune")
-  |> RichText.text(" ")
-  |> RichText.hashtag("elixir")
-  |> RichText.build()
+### Client configuration
 
-{:ok, post} = ProtoRune.Bsky.post(session, rt)
-```
+~~~elixir
+client = ProtoRune.Client.new(session, service: "https://bsky.social")
 
-The builder resolves mention handles to DIDs and computes facet byte
-offsets for you.
+{:ok, timeline} =
+  ProtoRune.XRPC.get(client, "app.bsky.feed.getTimeline",
+    params: %{"limit" => 25}
+  )
+~~~
 
-### Interactions
-
-```elixir
-{:ok, _} = ProtoRune.Bsky.like(session, post.uri, post.cid)
-{:ok, _} = ProtoRune.Bsky.repost(session, post.uri, post.cid)
-{:ok, _} = ProtoRune.Bsky.follow(session, "alice.bsky.social")
-{:ok, _} = ProtoRune.Bsky.delete_post(session, post.uri)
-```
-
-## Reading
+## Repository operations
 {:.col-2}
 
-### Timeline
+### Read a record
 
-```elixir
-{:ok, %{feed: items, cursor: cursor}} =
-  ProtoRune.Bsky.get_timeline(session, limit: 25)
+~~~elixir
+{:ok, record} =
+  ProtoRune.XRPC.get(session, "com.atproto.repo.getRecord",
+    params: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "rkey" => "3kxyz"
+    }
+  )
 
-for item <- items do
-  IO.puts("@#{item.post.author.handle}: #{item.post.record.text}")
-end
+record["value"]
+~~~
 
-# Next page
-{:ok, %{feed: more}} =
-  ProtoRune.Bsky.get_timeline(session, limit: 25, cursor: cursor)
-```
+### Like and delete records
 
-### Profiles and threads
+~~~elixir
+{:ok, like} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.like",
+      "record" => %{
+        "$type" => "app.bsky.feed.like",
+        "subject" => %{"uri" => post_uri, "cid" => post_cid},
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
+    }
+  )
 
-```elixir
-{:ok, profile} = ProtoRune.Bsky.get_profile(session, "bob.bsky.social")
-{:ok, thread} = ProtoRune.Bsky.get_post_thread(session, post.uri)
-{:ok, %{posts: posts}} = ProtoRune.Bsky.search_posts(session, "elixir")
-```
+{:ok, {repo, collection, rkey}} = ProtoRune.Atproto.parse_at_uri(like["uri"])
 
-## Bots
+{:ok, _deleted} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.deleteRecord",
+    json: %{"repo" => repo, "collection" => collection, "rkey" => rkey}
+  )
+~~~
+
+## Polling bots
 {:.col-2}
 
-### Defining a bot
+### Bot behaviour and consumer
 
-```elixir
+~~~elixir
 defmodule GreeterBot do
-  use ProtoRune.Bot, name: __MODULE__, strategy: :polling
-
-  require Logger
+  @behaviour ProtoRune.Bot
 
   @impl true
-  def get_identifier, do: System.fetch_env!("BSKY_HANDLE")
+  def init(opts), do: {:ok, opts}
 
   @impl true
-  def get_password, do: System.fetch_env!("BSKY_APP_PASSWORD")
-
-  @impl true
-  def handle_event(:mention, %{thread: %{post: post}}) do
-    Logger.info("Mentioned by @#{post.author.handle}")
-    {:ok, :handled}
+  def handle_event({:mention, payload}, state) do
+    author = get_in(payload, ["thread", "post", "author", "handle"])
+    IO.inspect(author, label: "Mentioned by")
+    {:ok, state}
   end
 
-  def handle_event(_event, _payload), do: {:ok, :ignored}
+  @impl true
+  def handle_event({_event, _payload}, state), do: {:ok, state}
 end
 
-{:ok, _pid} = GreeterBot.start_link()
-```
+{:ok, consumer} =
+  ProtoRune.Bot.Consumer.start_link(bot: GreeterBot, name: MyApp.GreeterConsumer)
+~~~
 
-### Events
+### Poller
 
-| Event | Payload |
-| ----- | ------- |
-| `:mention`, `:reply`, `:quote` | `get_post_thread` response |
-| `:like` | `%{uri, user, subject}` |
-| `:repost` | `%{uri, user, post}` |
-| `:follow` | `%{uri, user}` |
-| `:error` | `%{reason}` |
+~~~elixir
+{:ok, poller} =
+  ProtoRune.Bot.Poller.start_link(
+    client: session,
+    interval: 30,
+    handler: fn event ->
+      ProtoRune.Bot.Consumer.handle_event(consumer, event)
+    end
+  )
+~~~
 
-`handle_event/3` receives the bot's current session, so a callback can call
-`ProtoRune.Bsky.post/3` with `reply_to: uri` without logging in again.
-`handle_event/2` remains available for handlers that do not need the session.
+## Streams
+
+~~~elixir
+{:ok, stream} =
+  ProtoRune.Stream.start_link(
+    protocol: :jetstream,
+    wanted_collections: ["app.bsky.feed.post"],
+    handler: fn event ->
+      IO.inspect({event.did, event.type, event.ops})
+    end,
+    on_cursor: &MyApp.CursorStore.save/1
+  )
+
+ProtoRune.Stream.cursor(stream)
+~~~
+
+Save the cursor passed to on_cursor and provide it when reconnecting. Firehose can be selected with protocol: :firehose. Jetstream supports wanted_collections and wanted_dids filters.

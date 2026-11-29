@@ -8,6 +8,28 @@ defmodule ProtoRune.CID do
   the CID strings returned by XRPC endpoints:
 
       to_string(op.cid) == record["cid"]
+
+  See the [ATProto data model CID rules](https://atproto.com/specs/data-model#cid).
+
+  ## Invariants and wire format
+
+  A binary CIDv1 is the version byte, a varint multicodec, and a multihash
+  (hash-code varint, digest-length varint, digest). DAG-CBOR references use
+  tag 42 and a byte string beginning with `0x00` before the binary CID. This
+  module constructs and validates sha2-256 DAG-CBOR CIDs and parses other
+  CIDv1 hash codes without claiming to validate their block bytes.
+
+  ## Boundaries and failures
+
+  Parsing returns `{:error, reason}` for unsupported CID versions, malformed
+  multihashes, invalid base32, and invalid tag-42 links. `valid_bytes?/2`
+  checks only the supported sha2-256 multihash shape and digest; it does not
+  decode the block or validate repository signatures.
+
+  ## Example
+
+      cid = ProtoRune.CID.from_dag_cbor(ProtoRune.CBOR.encode(%{"v" => 1}))
+      {:ok, ^cid} = ProtoRune.CID.from_string(ProtoRune.CID.to_string(cid))
   """
 
   alias ProtoRune.Varint

@@ -1,5 +1,48 @@
 defmodule ProtoRune.MST.Inversion do
-  @moduledoc false
+  @moduledoc """
+  Reconstructs the previous repository MST root from a commit's diff operations.
+
+  ## 1. Protocol role
+
+  ATProto commits carry record operations and the new MST root. This module
+  checks those operations against the new tree, reverses them, and verifies
+  that they reconstruct the advertised previous root. See
+  [MST structure](https://atproto.com/specs/repository#mst-structure) and
+  [repository synchronization](https://atproto.com/specs/sync).
+
+  ## 2. Invariants and wire format
+
+  The input is the decoded CID-keyed block map, a new root CID, a previous
+  root CID, and operations with `:action`, `:path`, `:cid`, and `:prev` fields.
+  `:create` requires its new CID to be present in the new tree; `:update`
+  requires the new CID to be present and a previous CID; `:delete` requires
+  the path to be absent from the new tree and a previous CID. Paths must be
+  unique in one diff. Inversion applies the operations in reverse order.
+
+  Nodes use the repository DAG-CBOR MST representation. Keys are strictly
+  ordered within their ranges, each node has one more child slot than keys,
+  child levels descend by one, and each key appears at the level selected by
+  its SHA-256-derived height. Keys and prefixes are serialized canonically;
+  new node CIDs are computed from their DAG-CBOR bytes.
+
+  ## 3. Boundaries and failures
+
+  This module does not fetch or authenticate a checkout. The caller supplies
+  decoded blocks and is responsible for anchoring the roots to a trusted,
+  verified commit. `verify/4` returns `:ok` only when the reconstructed root
+  equals `previous_root`; malformed operations, missing blocks, invalid MST
+  structure, missing previous values, duplicate paths, CID mismatches, and
+  root mismatches are returned as `{:error, reason}`. A missing previous root
+  is reported as `{:error, :missing_prev_data}`.
+
+  ## 4. Minimal example
+
+  The empty tree is its own previous and current root when there are no
+  operations:
+
+      {:ok, root, blocks} = ProtoRune.MST.Inversion.empty_tree()
+      :ok = ProtoRune.MST.Inversion.verify(blocks, root, root, [])
+  """
 
   import Bitwise
 

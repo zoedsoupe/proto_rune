@@ -66,7 +66,6 @@ defmodule ProtoRune.MixProject do
       "guides/posting-content.md",
       "guides/bot-development.md",
       "guides/repository-operations.md",
-      "guides/custom-lexicons.md",
       "guides/xrpc.md"
     ]
 
@@ -83,6 +82,72 @@ defmodule ProtoRune.MixProject do
         Guides: guides,
         Cheatsheets: cheatsheets,
         Development: dev
+      ],
+      groups_for_modules: [
+        "Client & XRPC": [
+          ProtoRune,
+          ProtoRune.Client,
+          ProtoRune.Client.Handler,
+          ProtoRune.XRPC,
+          ProtoRune.XRPC.Error,
+          ProtoRune.HTTPClient,
+          ProtoRune.HTTPClient.Adapter,
+          ProtoRune.HTTPClient.Adapters.Httpc,
+          ProtoRune.HTTPClient.Adapters.Finch,
+          ProtoRune.HTTPClient.SSRF
+        ],
+        "Authentication & OAuth": [
+          ProtoRune.Session,
+          ProtoRune.Session.Store,
+          ProtoRune.SessionManager,
+          ProtoRune.Atproto.Session,
+          ProtoRune.Atproto.OAuth,
+          ProtoRune.Atproto.OAuth.Client,
+          ProtoRune.Atproto.OAuth.Discovery,
+          ProtoRune.Atproto.OAuth.Flow,
+          ProtoRune.Atproto.OAuth.DPoP,
+          ProtoRune.Atproto.OAuth.PKCE,
+          ProtoRune.Atproto.OAuth.Session
+        ],
+        Identity: [
+          ProtoRune.Atproto,
+          ProtoRune.Atproto.Identity,
+          ProtoRune.Atproto.Identity.DIDResolver,
+          ProtoRune.Atproto.Identity.HandleResolver,
+          ProtoRune.Atproto.Identity.SigningKey
+        ],
+        "Data Model & Repository": [
+          ProtoRune.Atproto.Repo,
+          ProtoRune.Atproto.Sync,
+          ProtoRune.CAR,
+          ProtoRune.CBOR,
+          ProtoRune.CID,
+          ProtoRune.Commit,
+          ProtoRune.MST,
+          ProtoRune.MST.Inversion,
+          ProtoRune.Varint
+        ],
+        "Event Streams": [
+          ProtoRune.Stream,
+          ProtoRune.Stream.Event,
+          ProtoRune.Stream.Firehose,
+          ProtoRune.Stream.Jetstream,
+          ProtoRune.Stream.Transport,
+          ProtoRune.Stream.Transport.Mint
+        ],
+        Bluesky: [
+          ProtoRune.Bsky,
+          ProtoRune.Bsky.Post,
+          ProtoRune.Bsky.Embed,
+          ProtoRune.Bsky.Video,
+          ProtoRune.Bsky.FeedGen,
+          ProtoRune.RichText
+        ],
+        Bot: [
+          ProtoRune.Bot,
+          ProtoRune.Bot.Consumer,
+          ProtoRune.Bot.Poller
+        ]
       ]
     ]
   end

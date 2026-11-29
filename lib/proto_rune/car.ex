@@ -6,6 +6,29 @@ defmodule ProtoRune.CAR do
   blocks as a CAR byte string in the `blocks` field. A CAR is a sequence of
   varint-length-prefixed segments: a CBOR header with the root CIDs, followed
   by entries pairing a binary CID with its block data.
+
+  See the [ATProto CAR file serialization](https://atproto.com/specs/repository#car-file-serialization).
+
+  ## Invariants and wire format
+
+  The first length-prefixed segment is a CBOR header with `version: 1` and a
+  list of tag-42 CID links in `roots`. Every remaining segment contains a
+  binary CID followed by that block's bytes. `read/1` preserves root and
+  block order and does not decode or hash block contents.
+
+  ## Boundaries and failures
+
+  Truncated varints or segments, malformed CBOR, unsupported versions,
+  invalid roots, and malformed block CIDs return `{:error, reason}`. This
+  reader does not prove that each block matches its CID or that the CAR root
+  is a valid signed commit; those checks belong to checkout verification.
+
+  ## Example
+
+      {:ok, %{roots: roots, blocks: blocks}} = ProtoRune.CAR.read(car_bytes)
+      [commit_cid | _] = roots
+      {^commit_cid, commit_bytes} = Enum.find(blocks, fn {cid, _bytes} -> cid == commit_cid end)
+      {:ok, commit, <<>>} = ProtoRune.CBOR.decode(commit_bytes)
   """
 
   alias ProtoRune.CBOR

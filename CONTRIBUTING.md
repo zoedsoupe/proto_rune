@@ -1,66 +1,49 @@
 # Contributing to ProtoRune
 
-## Development Setup
+## Development setup
 
-1. Fork and clone the repository
-2. Install dependencies with `mix deps.get`
-3. Run tests with `mix test`
+1. Fork and clone the repository.
+2. Install dependencies with mix deps.get.
+3. Run the tests with mix test.
 
-## Code Organization
+## Code organization
 
-```
-lib/proto_rune/
-├── atproto/      # Core AT Protocol
-├── bsky/         # Bluesky app features
-├── bot/          # Bot framework
-├── lexicon/      # Lexicon loading and resolution
-└── xrpc/         # XRPC implementation
-```
+- lib/proto_rune.ex exposes top-level authentication and identity helpers.
+- lib/proto_rune/client.ex configures service and request behavior.
+- lib/proto_rune/xrpc.ex sends XRPC requests and decodes responses.
+- lib/proto_rune/session/ defines session persistence contracts.
+- lib/proto_rune/stream.ex and lib/proto_rune/stream/ implement event streams.
+- lib/proto_rune/bot/ contains the bot Consumer and Poller.
 
-## Code Style
+## Code style
 
-- Run `mix format` before committing
-- Ensure 100% type coverage with dialyzer
-- Keep functions focused and small
-- Document public functions with `@doc` and `@moduledoc`
-- Add typespecs to all public functions
+- Run mix format before committing.
+- Keep functions focused and small.
+- Document public functions with @doc and @moduledoc.
+- Add typespecs to public functions where they clarify the contract.
 
 ## Testing
 
-- Add tests for new features
-- Tests should be in `test/` mirroring `lib/` structure
-- Run full test suite with `mix test`
-- Run dialyzer with `mix dialyzer`
+- Add tests for new behavior.
+- Place tests in test/ to match the source layout.
+- Run the test suite with mix test.
+- Run mix dialyzer when the change affects types or interfaces.
 
-## Pull Requests
+## Pull requests
 
-1. Create a branch from `main`
-2. Write descriptive commit messages
-3. Add tests for new functionality
-4. Update documentation as needed
-5. Submit PR with description of changes
+1. Create a branch from main.
+2. Write a descriptive commit message.
+3. Add tests for new behavior.
+4. Update documentation when public behavior changes.
+5. Include a description of the change in the pull request.
 
-PRs should:
+Pull requests should state their purpose, include relevant tests, pass CI checks, and follow the project style.
 
-- Have a clear purpose
-- Include relevant tests
-- Pass CI checks
-- Follow code style guidelines
-- Include documentation updates
+## Release process
 
-## Lexicons
+1. Update the version.
+2. Update CHANGELOG.md.
+3. Create a GitHub release.
+4. Publish the package to Hex.pm.
 
-`priv/lexicons` holds the official AT Protocol lexicon JSON (`app.bsky`, `com.atproto`, `chat.bsky`, `tools.ozone`). `ProtoRune.Lexicon` loads it on first use and inlines every `$ref` into a self-contained Peri schema; `ProtoRune.Lexicon.schema_for/1` returns one for an NSID.
-
-There is no code generation step. Third-party lexicons are the consumer's to provide: point `ProtoRune.Lexicon.load/1` at a directory of your own JSON.
-
-## Release Process
-
-1. Update version in `mix.exs`
-2. Update CHANGELOG.md
-3. Create GitHub release
-4. Publish to Hex.pm
-
-## Questions?
-
-Open an issue or join the github repo discussion forum.
+Open an issue or use the repository discussions for questions.

@@ -1,94 +1,126 @@
-# XRPC and Low-Level API
+# XRPC and the Client API
 
-XRPC is AT Protocol's HTTP API layer: lexicon-defined endpoints, schema-validated input/output, namespaced methods like `com.atproto.repo.createRecord`, JWT auth, standardized errors.
+XRPC is the HTTP request layer used by AT Protocol services. ProtoRune exposes it through ProtoRune.XRPC.get/3 and ProtoRune.XRPC.post/3. Requests use endpoint NSIDs, keyword options, and plain string-keyed maps for query parameters and JSON bodies. JSON responses are returned as string-keyed maps.
 
-ProtoRune's high-level API sits on top of it. The generated `ProtoRune.Bsky.*` and `ProtoRune.Atproto.*` endpoint modules cover the published lexicons; drop to the XRPC layer for endpoints with no generated module, or for debugging.
+## GET requests
 
-## Generated endpoints
+Pass the session or a ProtoRune.Client as the first argument. A public endpoint can use a service URL or an unauthenticated client.
 
-Every lexicon endpoint is a function defined with the `ProtoRune.XRPC.DSL` macros:
+~~~elixir
+alias ProtoRune.XRPC
 
-```elixir
 {:ok, profile} =
-  ProtoRune.Bsky.Actor.get_profile(session, %{actor: "alice.bsky.social"})
+  XRPC.get(session, "app.bsky.actor.getProfile",
+    params: %{"actor" => "alice.bsky.social"}
+  )
 
+profile["handle"]
+~~~
+
+Array query parameters use lists:
+
+~~~elixir
 {:ok, posts} =
-  ProtoRune.Bsky.Feed.get_author_feed(session, %{
-    actor: "bob.bsky.social",
-    limit: 50,
-    filter: "posts_with_media"
-  })
-```
+  XRPC.get(session, "app.bsky.feed.getPosts",
+    params: %{"uris" => ["at://did:plc:abc/app.bsky.feed.post/3kxyz"]}
+  )
+~~~
 
-Authenticated endpoints take the session first; public ones take only the params map. Params are validated against the endpoint's schema before any request is made.
+## POST requests
 
-## Defining your own endpoints
+Use :json for a JSON body. Keep JSON field names as strings and use their protocol spelling.
 
-Use `defquery` (GET) and `defprocedure` (POST) from `ProtoRune.XRPC.DSL`:
+~~~elixir
+alias ProtoRune.XRPC
 
-```elixir
-defmodule MyApp.Bsky do
-  import ProtoRune.XRPC.DSL
+{:ok, result} =
+  XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => %{
+        "$type" => "app.bsky.feed.post",
+        "text" => "Hello from ProtoRune",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
+    }
+  )
 
-  defquery "app.bsky.actor.getProfile", authenticated: :optional do
-    param :actor, {:required, :string}
-  end
+result["uri"]
+~~~
 
-  defprocedure "com.example.customMethod", authenticated: true do
-    param :custom_field, {:required, :string}
-  end
+For binary request bodies, use :body and :content_type. For example, blob uploads use the binary data as the body and the image MIME type as the content type.
+
+## Client configuration
+
+ProtoRune.Client holds service and request configuration. Pass it to the same XRPC functions:
+
+~~~elixir
+alias ProtoRune.Client
+alias ProtoRune.XRPC
+
+client =
+  Client.new(session,
+    service: "https://bsky.social",
+    proxy: "did:web:api.example.com"
+  )
+
+{:ok, timeline} =
+  XRPC.get(client, "app.bsky.feed.getTimeline",
+    params: %{"limit" => 25}
+  )
+~~~
+
+A client can also configure an HTTP handler, HTTP options, or an :on_update callback. The callback receives a refreshed session when an expired-token response causes XRPC to refresh and retry the request.
+
+An application may add the ProtoRune supervisor to its supervision tree when it needs a named runtime instance:
+
+~~~elixir
+children = [
+  {ProtoRune, name: MyApp.ProtoRune}
+]
+
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+
+client = ProtoRune.Client.new(session, instance: MyApp.ProtoRune)
+~~~
+
+This child is optional. A request can use ProtoRune without adding it to the host application's supervision tree.
+
+## Pagination
+
+ProtoRune.XRPC.paginate/3 lazily follows a response cursor and emits each item from the selected response field. The item key should be a string when the response is a JSON map.
+
+~~~elixir
+fetch_page = fn params ->
+  XRPC.get(session, "app.bsky.feed.getAuthorFeed", params: params)
 end
-```
 
-The function name is the snakelized last segment of the method (`getProfile` → `get_profile/2`). With `authenticated: true` the function takes `(session, params)`; with `authenticated: :optional` both `(session, params)` and `(params)` clauses exist; the default is a public `(params)`-only function.
+items =
+  fetch_page
+  |> ProtoRune.XRPC.paginate(%{"actor" => "alice.bsky.social"}, "feed")
+  |> Enum.take(100)
+~~~
 
-## Manual requests
-
-For full control, build the request structs by hand and execute them with `ProtoRune.XRPC.Client`:
-
-```elixir
-alias ProtoRune.XRPC.Client
-alias ProtoRune.XRPC.Procedure
-alias ProtoRune.XRPC.Query
-
-{:ok, profile} =
-  "app.bsky.actor.getProfile"
-  |> Query.new()
-  |> Query.put_param(:actor, "alice.bsky.social")
-  |> Client.execute()
-
-{:ok, record} =
-  "com.atproto.repo.createRecord"
-  |> Procedure.new(base_url: ProtoRune.Session.service_url(session))
-  |> Procedure.put_body(%{repo: repo, collection: collection, record: record})
-  |> Client.execute()
-```
-
-To authenticate a manual request, merge the headers from the session behaviour:
-
-```elixir
-{:ok, headers, session} = ProtoRune.Session.authorization_headers(session, "POST", url)
-```
-
-This is what the generated functions do; it handles both `Bearer` (app password) and DPoP (OAuth) sessions.
+An endpoint error is emitted as an {:error, reason} item.
 
 ## Errors
 
-Failures return `%ProtoRune.XRPC.Error{}`:
+Failed requests return {:error, %ProtoRune.XRPC.Error{}}. The error contains the reason, message, HTTP status, and optional retry delay.
 
-```elixir
-alias ProtoRune.XRPC.Error
+~~~elixir
+case XRPC.get(session, "app.bsky.feed.getPostThread",
+       params: %{"uri" => post_uri}
+     ) do
+  {:ok, thread} ->
+    thread["thread"]
 
-case ProtoRune.Bsky.Feed.get_post_thread(session, %{uri: uri}) do
-  {:ok, thread} -> thread
-  {:error, %Error{reason: :not_found}} -> # gone
-  {:error, %Error{reason: :rate_limited, retry_after: retry}} -> # back off
+  {:error, %ProtoRune.XRPC.Error{reason: :not_found}} ->
+    :not_found
+
+  {:error, %ProtoRune.XRPC.Error{reason: :rate_limited, retry_after: retry_after}} ->
+    {:retry_after, retry_after}
 end
-```
+~~~
 
-`reason` is the lexicon error name snakelized (`"RecordNotFound"` → `:record_not_found`), or a generic atom from the HTTP status when the body carries no error name. `message` holds the server's human-readable message, `http_status` the status code.
-
-## Further reading
-
-- [AT Protocol XRPC spec](https://atproto.com/specs/xrpc)
-- [Lexicon reference](https://atproto.com/specs/lexicon)
+Further reading: the [AT Protocol XRPC specification](https://atproto.com/specs/xrpc).

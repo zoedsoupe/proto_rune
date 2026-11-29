@@ -4,6 +4,29 @@ defmodule ProtoRune.Varint do
 
   Used internally to read CAR files and CID values from the ATProto event
   stream, where lengths and codec identifiers are varint-prefixed.
+
+  The framing rules appear in the [ATProto CAR serialization](https://atproto.com/specs/repository#car-file-serialization)
+  and [CID data model](https://atproto.com/specs/data-model#cid).
+
+  ## Invariants and wire format
+
+  Each byte contributes seven least-significant payload bits; the high bit
+  indicates that another byte follows. Values are unsigned and least
+  significant groups come first. `read/1` consumes one value and returns the
+  rest of the input, so CAR segment lengths and CID fields can be parsed in
+  sequence.
+
+  ## Boundaries and failures
+
+  `read/1` returns `{:error, :invalid_varint}` for truncated input or a
+  continuation beyond the supported shift range. `encode/1` accepts only
+  non-negative integers. This module does not decide what a decoded integer
+  means in a CAR or CID.
+
+  ## Example
+
+      encoded = ProtoRune.Varint.encode(300)
+      {:ok, 300, <<>>} = ProtoRune.Varint.read(encoded)
   """
 
   import Bitwise

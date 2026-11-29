@@ -11,6 +11,30 @@ defmodule ProtoRune.Atproto.OAuth.DPoP do
 
   Private keys are raw 32-byte binaries and can be persisted by the caller
   to resume a session later.
+
+  See the [ATProto OAuth DPoP rules](https://atproto.com/specs/oauth#dpop).
+
+  ## Invariants and wire format
+
+  Proofs are compact JWTs signed with ES256 and a P-256 key. The protected
+  header carries `typ: dpop+jwt` and the public EC JWK. Claims include a
+  unique `jti`, upper-case HTTP method `htm`, normalized target URI `htu`
+  without query or fragment, and second-based `iat`; a server nonce and the
+  access-token hash `ath` are included when supplied. JWT segments use
+  unpadded base64url encoding.
+
+  ## Boundaries and failures
+
+  This module creates a proof string; it does not send the request, validate
+  a server nonce, or check that the supplied JWK matches the private key.
+  Private keys must be valid 32-byte P-256 scalars. These functions return
+  direct values rather than `{:ok, _}` tuples, so invalid key material is
+  surfaced by the crypto operation rather than as a tagged error.
+
+  ## Example
+
+      {private, jwk} = ProtoRune.Atproto.OAuth.DPoP.generate_key()
+      proof = ProtoRune.Atproto.OAuth.DPoP.proof(private, jwk, :post, url)
   """
 
   @curve :secp256r1

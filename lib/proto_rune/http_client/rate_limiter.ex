@@ -1,13 +1,5 @@
 defmodule ProtoRune.HTTPClient.RateLimiter do
-  @moduledoc """
-  Tracks outgoing requests per key (usually the target host) in fixed
-  one-minute windows and throttles callers once a configurable limit is
-  reached.
-
-  Counts are kept in an ETS table owned by this supervised process. When the
-  limit for the current window is exceeded, the caller sleeps until the next
-  window starts.
-  """
+  @moduledoc false
 
   use GenServer
 

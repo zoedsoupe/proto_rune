@@ -1,131 +1,159 @@
 # Repository Operations
 
-Low-level record CRUD in `ProtoRune.Atproto.Repo`. Most apps should use the `ProtoRune.Bsky` helpers instead; drop to this layer for custom record types, concurrency control or non-standard collections.
+Repository operations create, read, update, and delete records. Each record belongs to a repository and collection and has a record key, or rkey. Use ProtoRune.XRPC with string-keyed maps to call the repository endpoints directly.
 
-A record has a **collection** (e.g. `"app.bsky.feed.post"`), an **rkey** (unique within the collection) and the record data itself.
+## Create, read, update, and delete
 
-## CRUD
+~~~elixir
+alias ProtoRune.XRPC
 
-```elixir
-alias ProtoRune.Atproto.Repo
+repo = ProtoRune.Session.did(session)
+collection = "app.bsky.feed.post"
 
 # Create
-{:ok, %{uri: uri, cid: cid}} =
-  Repo.create_record(session, %{
-    repo: ProtoRune.Session.did(session),
-    collection: "app.bsky.feed.post",
-    record: %{
-      "$type" => "app.bsky.feed.post",
-      "text" => "Hello from low-level API",
-      "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+{:ok, created} =
+  XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => repo,
+      "collection" => collection,
+      "record" => %{
+        "$type" => collection,
+        "text" => "Hello from the repository API",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
     }
-  })
+  )
 
-# Read (:cid optional, fetches a specific version)
-{:ok, record} =
-  Repo.get_record(session, %{
-    repo: "did:plc:abc123",
-    collection: "app.bsky.feed.post",
-    rkey: "3kxyz..."
-  })
+# Read
+{:ok, result} =
+  XRPC.get(session, "com.atproto.repo.getRecord",
+    params: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey
+    }
+  )
+
+record = result["value"]
 
 # Update
-{:ok, result} =
-  Repo.put_record(session, %{
-    repo: ProtoRune.Session.did(session),
-    collection: "app.bsky.feed.post",
-    rkey: "3kxyz...",
-    record: updated_record
-  })
+{:ok, updated} =
+  XRPC.post(session, "com.atproto.repo.putRecord",
+    json: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey,
+      "record" => %{
+        "$type" => collection,
+        "text" => "Updated text",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
+    }
+  )
 
 # Delete
-{:ok, result} =
-  Repo.delete_record(session, %{
-    repo: ProtoRune.Session.did(session),
-    collection: "app.bsky.feed.post",
-    rkey: "3kxyz..."
-  })
+{:ok, deleted} =
+  XRPC.post(session, "com.atproto.repo.deleteRecord",
+    json: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey
+    }
+  )
+~~~
 
-# List (paginated)
-{:ok, %{records: records, cursor: cursor}} =
-  Repo.list_records(session, %{
-    repo: ProtoRune.Session.did(session),
-    collection: "app.bsky.feed.post",
-    limit: 50
-  })
-```
+XRPC JSON responses are string-keyed maps. The create response includes uri and cid. The getRecord response contains the stored record under value.
 
-`put_record` and `delete_record` accept `:swap_record` and `:swap_commit` for optimistic concurrency. `list_records` accepts `:limit` (1-100), `:cursor` and `:reverse`.
+## AT-URIs, rkeys, and CIDs
 
-## AT-URIs and CIDs
+A record AT-URI has this form:
 
-Records are identified by `at://[did]/[collection]/[rkey]`:
-
-```
+~~~
 at://did:plc:abc123xyz/app.bsky.feed.post/3kxyz789
-```
+~~~
 
-Rkeys default to timestamp identifiers (TIDs), which give you ordering and collision avoidance for free. You can pass a custom `:rkey` on create, but prefer TIDs unless you have a reason.
+Parse an AT-URI with ProtoRune.Atproto.parse_at_uri/1:
 
-CIDs are content hashes, used for versioning and concurrency control:
+~~~elixir
+{:ok, {repo, collection, rkey}} =
+  ProtoRune.Atproto.parse_at_uri("at://did:plc:abc123xyz/app.bsky.feed.post/3kxyz789")
+~~~
 
-```elixir
-{:ok, current} = Repo.get_record(session, params)
+When creating a record, the PDS can generate a timestamp-based rkey. Pass the rkey field to createRecord only when the application needs to choose one.
 
-case Repo.put_record(session, %{
-  repo: ProtoRune.Session.did(session),
-  collection: collection,
-  rkey: rkey,
-  record: updated,
-  swap_record: current.cid  # only succeeds if nobody else touched it
-}) do
-  {:ok, result} -> result
-  {:error, %ProtoRune.XRPC.Error{reason: :invalid_swap}} -> # record changed underneath you
-end
-```
+A CID identifies a version of a record. Use swapRecord or swapCommit on putRecord and deleteRecord to make a write conditional on the current record or repository commit:
+
+~~~elixir
+{:ok, current} =
+  XRPC.get(session, "com.atproto.repo.getRecord",
+    params: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey
+    }
+  )
+
+{:ok, updated} =
+  XRPC.post(session, "com.atproto.repo.putRecord",
+    json: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey,
+      "swapRecord" => current["cid"],
+      "record" => %{
+        "$type" => collection,
+        "text" => "Updated after checking the current version",
+        "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601()
+      }
+    }
+  )
+~~~
+
+If another write changes the record first, the PDS returns an error instead of applying this update.
 
 ## Collections
 
-Standard Bluesky collections:
+Common Bluesky collection NSIDs include:
 
-```elixir
-"app.bsky.feed.post"     # posts
-"app.bsky.feed.like"     # likes
-"app.bsky.feed.repost"   # reposts
-"app.bsky.graph.follow"  # follows
-"app.bsky.graph.block"   # blocks
-"app.bsky.actor.profile" # profile
-```
+- app.bsky.feed.post
+- app.bsky.feed.like
+- app.bsky.feed.repost
+- app.bsky.graph.follow
+- app.bsky.graph.block
+- app.bsky.actor.profile
 
-Custom collections work the same way with your own NSID. See [Custom Lexicons](custom-lexicons.md) for validated writes.
+A collection identifies the record type. The PDS validates writes against the schema for that collection.
 
 ## Pagination
 
-```elixir
-def fetch_all(session, repo, collection, cursor \\ nil, acc \\ []) do
-  params = %{repo: repo, collection: collection, limit: 100}
-  params = if cursor, do: Map.put(params, :cursor, cursor), else: params
+List records accepts repo, collection, limit, cursor, and reverse query parameters. XRPC.paginate/3 follows the response cursor and emits each record:
 
-  case Repo.list_records(session, params) do
-    {:ok, %{records: records, cursor: nil}} -> {:ok, acc ++ records}
-    {:ok, %{records: records, cursor: next}} -> fetch_all(session, repo, collection, next, acc ++ records)
-    {:error, reason} -> {:error, reason}
-  end
+~~~elixir
+fetch_page = fn params ->
+  XRPC.get(session, "com.atproto.repo.listRecords", params: params)
 end
-```
+
+records =
+  fetch_page
+  |> ProtoRune.XRPC.paginate(
+    %{"repo" => repo, "collection" => collection, "limit" => "100"},
+    "records"
+  )
+  |> Enum.to_list()
+~~~
+
+The endpoint supports a limit from 1 to 100. The cursor is an opaque value from the response. Each result is emitted individually.
 
 ## Errors
 
-Failures return `%ProtoRune.XRPC.Error{}` with the lexicon error name snakelized in `:reason`:
+XRPC failures return ProtoRune.XRPC.Error with a reason and HTTP status. The PDS may reject invalid records, missing records, or conditional writes whose swap value no longer matches.
 
-```elixir
-alias ProtoRune.XRPC.Error
+~~~elixir
+case XRPC.post(session, "com.atproto.repo.createRecord", json: request) do
+  {:ok, result} ->
+    result["uri"]
 
-case Repo.create_record(session, params) do
-  {:ok, result} -> result
-  {:error, %Error{reason: :invalid_record}} -> # doesn't conform to the lexicon
-  {:error, %Error{reason: :invalid_swap}} ->   # concurrent modification
-  {:error, %Error{reason: :record_not_found}} -> # gone
-  {:error, reason} -> # network or other
+  {:error, %ProtoRune.XRPC.Error{reason: reason, http_status: status}} ->
+    {:request_failed, status, reason}
 end
-```
+~~~

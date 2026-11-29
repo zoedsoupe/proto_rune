@@ -1,6 +1,31 @@
 defmodule ProtoRune.Atproto.OAuth.Discovery do
   @moduledoc """
-  AT Protocol OAuth account and authorization-server discovery.
+  Resolves ATProto accounts, PDS services, and OAuth authorization servers.
+
+  See the [authorization-server metadata rules](https://atproto.com/specs/oauth#authorization-server-metadata)
+  and the [ATProto OAuth specification](https://atproto.com/specs/oauth).
+
+  ## Invariants and wire format
+
+  A handle is resolved to a DID before the DID document is used to locate
+  the PDS service. The PDS protected-resource document identifies the
+  authorization-server issuer. Its metadata must identify the requested
+  issuer and include `issuer`, `authorization_endpoint`, `token_endpoint`,
+  and `pushed_authorization_request_endpoint`. Optional revocation metadata
+  is exposed when present.
+
+  ## Boundaries and failures
+
+  Network fetches use `ProtoRune.HTTPClient.SSRF`; the discovery layer also
+  checks DID and issuer relationships and required metadata fields. It
+  returns `{:error, reason}` for invalid identifiers, missing or malformed
+  metadata, issuer or DID mismatches, and HTTP or transport failures. It does
+  not perform an authorization grant or validate tokens.
+
+  ## Example
+
+      {:ok, metadata} =
+        ProtoRune.Atproto.OAuth.Discovery.authorization_server_metadata(issuer, http_opts)
   """
 
   alias ProtoRune.Atproto.Identity

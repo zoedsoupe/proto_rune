@@ -1,77 +1,135 @@
 # Posting Content
 
+A post is an app.bsky.feed.post repository record. Send it through ProtoRune.XRPC.post/3 with a string-keyed JSON map.
+
 ## Text posts
 
-```elixir
-{:ok, post} = ProtoRune.Bsky.post(session, "Hello Bluesky!")
-# post.uri and post.cid identify the record
-```
+~~~elixir
+now = DateTime.utc_now() |> DateTime.to_iso8601()
 
-Options:
+{:ok, post} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => %{
+        "$type" => "app.bsky.feed.post",
+        "text" => "Hello Bluesky!",
+        "createdAt" => now
+      }
+    }
+  )
 
-- `:langs`: language codes (omitted when not given)
-- `:reply_to`: AT-URI of the post to reply to
-- `:created_at`: custom timestamp (default: now)
+post_uri = post["uri"]
+post_cid = post["cid"]
+~~~
 
-```elixir
-{:ok, post} = ProtoRune.Bsky.post(session, "Olá!", langs: ["pt"])
-```
+Use the langs record field to declare the language or languages:
 
-## Rich text
+~~~elixir
+record = %{
+  "$type" => "app.bsky.feed.post",
+  "text" => "Olá!",
+  "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+  "langs" => ["pt"]
+}
 
-`ProtoRune.RichText` builds mentions, links and hashtags with the facets AT Protocol expects. Byte offsets are calculated for you.
+{:ok, post} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => record
+    }
+  )
+~~~
 
-```elixir
-alias ProtoRune.RichText
+The post record may also contain facets, reply references, labels, and embed data. The PDS validates the record when it is written.
 
-{:ok, rt} =
-  RichText.new()
-  |> RichText.text("Hello ")
-  |> RichText.mention("alice.bsky.social")
-  |> RichText.text("! Check out ")
-  |> RichText.link("ProtoRune", "https://github.com/zoedsoupe/proto_rune")
-  |> RichText.text(" ")
-  |> RichText.hashtag("elixir")
-  |> RichText.build()
+## Rich text facets
 
-{:ok, post} = ProtoRune.Bsky.post(session, rt)
-```
+Facets mark byte ranges in the UTF-8 encoded text. Each feature identifies a link, mention, or hashtag. The following example links the word Alice; its byte offsets are 6 and 11 because the example text uses ASCII.
 
-Builder functions: `text/2`, `mention/2`, `link/3`, `hashtag/2`, then `build/1` to finalize. If mention DID resolution fails, the text is added without a facet, so posts never fail on identity lookups.
+~~~elixir
+text = "Hello Alice!"
 
-Utilities: `to_plain_text/1` and `facets/1` inspect a built rich text.
+record = %{
+  "$type" => "app.bsky.feed.post",
+  "text" => text,
+  "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+  "facets" => [
+    %{
+      "index" => %{"byteStart" => 6, "byteEnd" => 11},
+      "features" => [
+        %{
+          "$type" => "app.bsky.richtext.facet#link",
+          "uri" => "https://example.com"
+        }
+      ]
+    }
+  ]
+}
 
-Since the builder is a plain value, you can build conditionally:
+{:ok, post} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => record
+    }
+  )
+~~~
 
-```elixir
-rt = RichText.new() |> RichText.text("Hello")
-
-rt = if include_mention?, do: RichText.mention(rt, "alice.bsky.social"), else: rt
-
-{:ok, post_data} = rt |> RichText.text("!") |> RichText.build()
-```
+For mentions, resolve the handle to a DID and use a feature with "$type" => "app.bsky.richtext.facet#mention" and a "did" value. For hashtags, use "$type" => "app.bsky.richtext.facet#tag" and a "tag" value. Calculate offsets in bytes, not grapheme positions.
 
 ## Replies and deletes
 
-```elixir
-{:ok, reply} = ProtoRune.Bsky.post(session, "Great point!", reply_to: post.uri)
+A reply record includes a root reference and a parent reference. Each reference contains the AT-URI and CID of the corresponding post.
 
-:ok = ProtoRune.Bsky.delete_post(session, post.uri)
-```
+~~~elixir
+reply_record = %{
+  "$type" => "app.bsky.feed.post",
+  "text" => "Great point!",
+  "createdAt" => DateTime.utc_now() |> DateTime.to_iso8601(),
+  "reply" => %{
+    "root" => %{"uri" => root_uri, "cid" => root_cid},
+    "parent" => %{"uri" => parent_uri, "cid" => parent_cid}
+  }
+}
 
-When `:reply_to` is set, `Bsky.post/3` fetches the parent record to build the correct root and parent references. If the parent is itself a reply, its root is preserved.
+{:ok, reply} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord",
+    json: %{
+      "repo" => ProtoRune.Session.did(session),
+      "collection" => "app.bsky.feed.post",
+      "record" => reply_record
+    }
+  )
+~~~
 
-## Limits and languages
+To delete a post, parse its AT-URI and call the repository delete endpoint:
 
-- The built-in post schema limits text to 300 according to its Peri string constraint. It does not explicitly count grapheme clusters; the PDS may also validate the record.
-- Set accurate `:langs` for discovery and accessibility: `["en"]`, `["pt"]`, or `["en", "pt"]` for multilingual posts.
+~~~elixir
+{:ok, {repo, collection, rkey}} = ProtoRune.Atproto.parse_at_uri(post_uri)
 
-## Errors
+{:ok, _result} =
+  ProtoRune.XRPC.post(session, "com.atproto.repo.deleteRecord",
+    json: %{
+      "repo" => repo,
+      "collection" => collection,
+      "rkey" => rkey
+    }
+  )
+~~~
 
-```elixir
-case ProtoRune.Bsky.post(session, content) do
-  {:ok, post} -> post.uri
-  {:error, %ProtoRune.XRPC.Error{reason: reason}} -> reason
-  {:error, reason} -> # network or other
+## Limits and errors
+
+The post endpoint limits text to 300 characters. The PDS validates this and other record constraints.
+
+~~~elixir
+case ProtoRune.XRPC.post(session, "com.atproto.repo.createRecord", json: request) do
+  {:ok, post} -> post["uri"]
+  {:error, %ProtoRune.XRPC.Error{reason: reason}} -> {:request_failed, reason}
+  {:error, reason} -> {:transport_error, reason}
 end
-```
+~~~

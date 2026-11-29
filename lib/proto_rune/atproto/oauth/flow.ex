@@ -1,6 +1,31 @@
 defmodule ProtoRune.Atproto.OAuth.Flow do
   @moduledoc """
-  AT Protocol OAuth authorization, token, and revocation flow operations.
+  ATProto OAuth authorization, token exchange, refresh, and revocation operations.
+
+  See the [ATProto OAuth specification](https://atproto.com/specs/oauth).
+
+  ## Invariants and wire format
+
+  `authorization_url/3` resolves the account and server metadata, sends a
+  pushed authorization request, and returns the browser URL with the client
+  id and `request_uri`. Its pending map retains the state, PKCE verifier,
+  DPoP key and nonce, issuer, service URL, and token endpoint needed to
+  complete the same transaction. Code exchange checks state and issuer and
+  uses DPoP-bound token requests. Refresh and revocation use the session's
+  DPoP key and token endpoint metadata.
+
+  ## Boundaries and failures
+
+  This module coordinates discovery and HTTP requests but does not own
+  browser navigation or persistence of pending state and sessions. Operations
+  return `{:error, reason}` for discovery, state or issuer mismatch, missing
+  authorization data, HTTP, token parsing, and DPoP nonce failures. The
+  caller must protect pending state and session key material.
+
+  ## Example
+
+      {:ok, authorization_url, pending} =
+        ProtoRune.Atproto.OAuth.Flow.authorization_url(client, "alice.example")
   """
 
   alias ProtoRune.Atproto.OAuth.Client

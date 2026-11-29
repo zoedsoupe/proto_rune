@@ -6,6 +6,28 @@ defmodule ProtoRune.Stream.Firehose do
   concatenation of two CBOR objects: a header and a message-specific
   payload. Regular messages carry `%{"op" => 1, "t" => "#commit"}`-style
   headers, while `%{"op" => -1}` headers signal error frames.
+
+  See the [ATProto event stream specification](https://atproto.com/specs/event-stream).
+
+  ## Invariants and wire format
+
+  A frame contains exactly the header followed by the payload, each encoded
+  as one CBOR item. A commit payload carries sequence and repository data,
+  operations, a CAR byte string, and commit links. CAR blocks and tag-42
+  links are decoded into the event's typed fields. Non-commit event types
+  retain their payload map.
+
+  ## Boundaries and failures
+
+  `decode/1` parses one supplied frame; it does not open a WebSocket, manage
+  cursors, verify commit signatures, or validate the MST. Malformed CBOR,
+  missing or invalid commit fields, malformed CAR data, and invalid frame
+  headers return `{:error, reason}`. A protocol error frame is represented
+  as a successful `Event` with `type: :error`.
+
+  ## Example
+
+      {:ok, event} = ProtoRune.Stream.Firehose.decode(frame)
   """
 
   alias ProtoRune.CAR

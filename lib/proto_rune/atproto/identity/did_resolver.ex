@@ -5,6 +5,28 @@ defmodule ProtoRune.Atproto.Identity.DIDResolver do
   Supports two DID methods:
   - did:plc - Resolves through the PLC directory
   - did:web - Resolves through .well-known DID documents
+
+  See the [ATProto DID specification](https://atproto.com/specs/did).
+
+  ## Invariants and wire format
+
+  `did:plc` documents are fetched from the PLC directory; `did:web` documents
+  are fetched from the domain's `/.well-known/did.json` endpoint. Returned
+  JSON is decoded as a DID document and its `id` must match the requested
+  DID. URLs derived from DID values pass through `ProtoRune.HTTPClient.SSRF`.
+
+  ## Boundaries and failures
+
+  `resolve/2` supports only `did:plc` and `did:web`. It returns
+  `{:error, reason}` for unsupported methods, malformed DID values, a
+  document id mismatch, not found, rate limiting, HTTP failures, and network
+  errors. Resolution does not by itself establish that a DID document is
+  trusted for a particular application action.
+
+  ## Example
+
+      {:ok, document} =
+        ProtoRune.Atproto.Identity.DIDResolver.resolve("did:plc:ewvi7nxzyoun6zhxrhs64oiz")
   """
 
   alias ProtoRune.HTTPClient.SSRF

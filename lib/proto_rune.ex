@@ -1,28 +1,8 @@
 defmodule ProtoRune do
-  @moduledoc """
-  Main API for ProtoRune - Elixir SDK for AT Protocol.
-
-  ProtoRune provides a functional, type-safe interface for interacting with
-  AT Protocol services, including Bluesky.
-
-  ## Quick Start
-
-      # Login to create a session
-      {:ok, session} = ProtoRune.login("alice.bsky.social", "app-password")
-
-      # Post to Bluesky
-      {:ok, post} = ProtoRune.post(session, "Hello from Elixir!")
-
-      # Identity resolution
-      {:ok, did} = ProtoRune.resolve_handle("bob.bsky.social")
-
-  ## Architecture
-
-  - **Core API** (this module): Simple, high-level functions
-  - **ATProto Layer**: Protocol operations (Identity, Repo, Server)
-  - **Bsky Layer**: Bluesky-specific API
-  - **Bot Framework**: Event-driven bot development
-  """
+  @moduledoc "README.md"
+             |> File.read!()
+             |> String.split("<!-- MDOC !-->")
+             |> Enum.fetch!(1)
 
   alias ProtoRune.Atproto.Identity
   alias ProtoRune.Atproto.Session, as: AtprotoSession
@@ -30,6 +10,7 @@ defmodule ProtoRune do
 
   require Identity
 
+  @external_resource "README.md"
   @type session :: Session.t()
   @type user_identifier :: String.t()
   @type user_password :: String.t()
@@ -37,7 +18,21 @@ defmodule ProtoRune do
   @type did :: String.t()
   @type error :: {:error, term()}
 
+  @doc "Returns the child specification for a named ProtoRune instance."
   defdelegate child_spec(opts), to: ProtoRune.Supervisor
+
+  @doc """
+  Starts a named ProtoRune instance for use in an OTP supervision tree.
+
+  ## Options
+
+  - `:name` (required) - Atom identifying the instance (passed as `instance:` to requests).
+  - `:finch` - `false` (default, uses `:httpc`), `true`, keyword Finch pool options, or an existing Finch pool atom.
+  - `:adapter` - Custom `ProtoRune.HTTPClient.Adapter` module.
+  - `:rate_limit` - Rate limiter configuration map or keyword list.
+  - `:retry` - Retry policy options.
+  - `:refuse_private_addresses` - Enable or disable SSRF private-address checks.
+  """
   defdelegate start_link(opts \\ []), to: ProtoRune.Supervisor
 
   @doc """
@@ -90,12 +85,13 @@ defmodule ProtoRune do
   @doc """
   Refreshes an expired session using the refresh token.
 
-  Works for both session types. OAuth sessions additionally require the
-  `:client` option with the `ProtoRune.Atproto.OAuth.Client` that issued
-  the session:
+  Works for both session types. OAuth sessions store their `client_id`
+  directly and do not require the `:client` option. Pass `:client` only when
+  overriding client metadata:
 
       {:ok, fresh_session} = ProtoRune.refresh_session(session)
 
+      {:ok, fresh_session} = ProtoRune.refresh_session(oauth_session)
       {:ok, fresh_session} = ProtoRune.refresh_session(oauth_session, client: client)
   """
   @spec refresh_session(session(), keyword()) :: {:ok, session()} | error()

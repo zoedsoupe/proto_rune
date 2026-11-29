@@ -44,6 +44,32 @@ defmodule ProtoRune.MST do
   `ProtoRune.Commit.verify/2`, and when the blocks come from an untrusted
   source, check that each block's bytes hash to its CID (as
   `verify_checkout/2` does for full checkouts).
+
+  See the [ATProto MST structure](https://atproto.com/specs/repository#mst-structure)
+  and [repository synchronization](https://atproto.com/specs/sync).
+
+  ## Wire invariants
+
+  Node blocks are DAG-CBOR maps with a nullable left link `l` and ordered
+  entries `e`. Entries carry the shared-prefix length `p`, key suffix `k`,
+  record CID `v`, and right-subtree link `t`. Keys are strictly ordered,
+  prefix lengths are canonical, and every non-null child must be reachable
+  under the node's key range and deterministic key-height rules.
+
+  ## Boundaries and failures
+
+  This module consumes decoded block maps and trusted root CIDs; it does not
+  fetch blocks or authenticate the root. Traversal and proof functions return
+  `{:error, reason}` for missing blocks, invalid node shapes, malformed links,
+  or claims that do not match the anchored tree. `verify_inversion/4` also
+  reports operation and previous-root mismatches.
+
+  ## Example
+
+      {:ok, entries} = ProtoRune.MST.entries(blocks, root_cid)
+      {:ok, proof} = ProtoRune.MST.prove(blocks, root_cid, "app.example.record/rkey")
+      {:ok, claim} =
+        ProtoRune.MST.verify_proof(Map.take(blocks, proof.nodes), root_cid, proof.key)
   """
 
   alias ProtoRune.CID

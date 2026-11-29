@@ -22,6 +22,30 @@ defmodule ProtoRune.CBOR do
   Decoding returns the value together with the unconsumed rest of the input,
   which allows decoding the concatenated header/payload pairs used by
   `com.atproto.sync.subscribeRepos` frames.
+
+  See the [ATProto data model CBOR rules](https://atproto.com/specs/data-model#cbor).
+
+  ## Invariants and wire format
+
+  `encode/1` emits canonical DAG-CBOR map-key ordering (key length, then
+  bytewise order). UTF-8 binaries encode as text unless wrapped with
+  `bytes/1`; CID links use semantic tag 42 with a byte-string payload.
+  `decode/1` consumes exactly one item and returns the remaining bytes. This
+  codec supports the subset listed above, not every RFC 8949 item.
+
+  ## Boundaries and failures
+
+  Decoding reports malformed or unsupported input as `{:error, reason}`;
+  common reasons include `:unexpected_end`, `:indefinite_length`,
+  `:reserved_argument`, and `:unsupported_simple_value`. `decode/1` is a
+  parser, not a CID hash or signature verifier. Callers that require
+  canonical input or block integrity must enforce those checks at the
+  relevant protocol boundary.
+
+  ## Example
+
+      encoded = ProtoRune.CBOR.encode(%{"$type" => "app.example.record"})
+      {:ok, record, <<>>} = ProtoRune.CBOR.decode(encoded)
   """
 
   alias ProtoRune.CBOR.Bytes

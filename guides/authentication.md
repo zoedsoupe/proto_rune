@@ -1,183 +1,128 @@
 # Authentication
 
-Two ways in: app passwords (bots, scripts) and OAuth (apps acting on behalf of users).
+ProtoRune supports app-password sessions and OAuth sessions. Use an app password for scripts and services. Use OAuth when an application acts on behalf of a user.
 
 ## App passwords
 
-Create one at Settings → Privacy and Security → App Passwords on Bluesky. It is shown once, save it. Never use your main account password.
+Create an app password in Bluesky under Settings, Privacy and Security, App Passwords. Save it when it is shown. Do not use the account password.
 
-```elixir
+~~~elixir
 {:ok, session} = ProtoRune.login("you.bsky.social", "your-app-password")
-```
+~~~
 
-Options:
+ProtoRune.login/3 accepts an optional service URL:
 
-- `identifier`: handle or email
-- `password`: the app password
-- `:service`: PDS URL (default `"https://bsky.social"`)
+~~~elixir
+{:ok, session} =
+  ProtoRune.login("alice.bsky.social", "app-password",
+    service: "https://custom-pds.example.com"
+  )
+~~~
 
-Custom PDS:
+Read session details through ProtoRune.Session rather than accessing fields on the session struct:
 
-```elixir
-{:ok, session} = ProtoRune.login("alice.bsky.social", "app-password",
-  service: "https://custom-pds.example.com"
-)
-```
+~~~elixir
+ProtoRune.Session.did(session)
+ProtoRune.Session.handle(session)
+ProtoRune.Session.service_url(session)
+~~~
 
-## Session management
+Refresh a session when needed:
 
-A session is a struct: `%ProtoRune.Atproto.Session{}` for app passwords, `%ProtoRune.Atproto.OAuth.Session{}` for OAuth. Treat it as opaque and read account info through the `ProtoRune.Session` accessors, whose names are stable across both types:
-
-```elixir
-ProtoRune.Session.did(session)         # "did:plc:abc123"
-ProtoRune.Session.handle(session)      # "alice.bsky.social"
-ProtoRune.Session.service_url(session) # "https://bsky.social/xrpc"
-```
-
-Refresh when the access token expires:
-
-```elixir
+~~~elixir
 {:ok, fresh_session} = ProtoRune.refresh_session(session)
-```
+~~~
 
-Inspect without refreshing:
+ProtoRune.XRPC also refreshes an expired token and retries a request when its ProtoRune.Client has an :on_update callback.
 
-```elixir
-{:ok, info} = ProtoRune.get_session(session)
-```
+## Session persistence and refresh
 
-## Storing sessions
+ProtoRune.SessionManager refreshes a session for a long-running application. Persistence is optional. Implement ProtoRune.Session.Store with get/2, put/3, and delete/2, then pass the module and its options to the manager.
 
-Persist the tokens somewhere safe and rebuild the struct with
-`ProtoRune.Atproto.Session.parse/1` on boot (a plain map won't dispatch).
-For anything long-lived, prefer the `SessionManager` below: it keeps the
-session fresh and persists each rotation encrypted, which makes
-hand-rolled reload logic unnecessary.
+- get/2 returns {:ok, session}, :not_found, or {:error, reason}.
+- put/3 stores the refreshed session and returns :ok or {:error, reason}.
+- delete/2 removes the session and returns :ok or {:error, reason}.
 
-## Security
+The host application chooses the storage format and protects stored credentials.
 
-- Credentials come from env vars, never source code:
+~~~elixir
+{ProtoRune.SessionManager,
+ session: session,
+ store: {MyApp.SessionStore, account: "primary"},
+ on_update: &MyApp.SessionCache.put/1,
+ on_delete: &MyApp.SessionCache.delete/1}
+~~~
 
-```elixir
-identifier = System.fetch_env!("BSKY_IDENTIFIER")
-password = System.fetch_env!("BSKY_APP_PASSWORD")
-```
+on_update receives the new session after a successful refresh. on_delete receives the session DID when the manager deletes a session, including on logout or an invalid OAuth grant. The configured store is also updated or deleted by the manager.
 
-- Encrypt tokens at rest, use `0600` permissions.
-- Add session files to `.gitignore`.
+A registry can make managers addressable by DID:
+
+~~~elixir
+children = [
+  {Registry, keys: :unique, name: MyApp.SessionRegistry},
+  {ProtoRune.SessionManager,
+   session: session,
+   registry: MyApp.SessionRegistry,
+   store: {MyApp.SessionStore, account: "primary"}}
+]
+
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+
+manager = {:via, Registry, {MyApp.SessionRegistry, ProtoRune.Session.did(session)}}
+current_session = ProtoRune.SessionManager.session(manager)
+:ok = ProtoRune.SessionManager.logout(manager)
+~~~
 
 ## OAuth
 
-For apps acting on behalf of users. ProtoRune implements the AT Protocol OAuth profile for public clients: authorization code flow with PAR, PKCE and DPoP, using only `:crypto` (no JWT dependency).
+OAuth is intended for applications acting on behalf of users. ProtoRune implements the public-client authorization code flow with PAR, PKCE, and DPoP.
 
-Your app must serve a client metadata document at its `client_id` URL. See the [AT Protocol OAuth spec](https://atproto.com/specs/oauth) for the format.
+The application must serve a client metadata document at its client_id URL. See the [AT Protocol OAuth specification](https://atproto.com/specs/oauth) for the required fields.
 
-### Flow
+### Authorization flow
 
-```elixir
+~~~elixir
 alias ProtoRune.Atproto.OAuth
-alias ProtoRune.Atproto.OAuth.Client
+alias ProtoRune.Atproto.OAuth.Client, as: OAuthClient
 
-# 1. Configure the client (a DPoP key pair is generated for you)
 {:ok, client} =
-  Client.new(
+  OAuthClient.new(
     client_id: "https://myapp.example.com/oauth/client-metadata.json",
     redirect_uri: "https://myapp.example.com/oauth/callback"
   )
 
-# 2. Send the user to their authorization server
-{:ok, url, pending} = OAuth.authorization_url(client, "alice.bsky.social")
-# Redirect to `url`, persist `pending` (e.g. in the web session)
+{:ok, authorization_url, pending} =
+  OAuth.authorization_url(client, "alice.bsky.social")
 
-# 3. On the callback, exchange the code
-{:ok, session} = OAuth.exchange_code(client, pending, conn.query_params)
-```
+# Redirect the user to authorization_url and keep pending in server-side storage.
 
-The `pending` map and the session contain the DPoP private key: persist them securely, never expose them to the browser. To keep the key across restarts, store `client.dpop_key` (32-byte binary) and pass it back with `dpop_key:` when rebuilding the client.
+{:ok, session} =
+  OAuth.exchange_code(client, pending, conn.query_params)
+~~~
 
-An OAuth session works anywhere an app password session does:
+The pending value and OAuth session contain private DPoP key material. Keep them in server-side storage and do not expose them to the browser. To reuse the key after a restart, persist client.dpop_key securely and provide it as dpop_key: when creating the client again.
 
-```elixir
-{:ok, post} = ProtoRune.Bsky.post(session, "Hello from OAuth!")
-```
+An OAuth session can make the same XRPC calls as an app-password session:
 
-Refresh tokens rotate, so always keep the newest session:
+~~~elixir
+{:ok, profile} =
+  ProtoRune.XRPC.get(session, "app.bsky.actor.getProfile",
+    params: %{"actor" => "alice.bsky.social"}
+  )
+~~~
 
-```elixir
+Pass the OAuth client when refreshing an OAuth session:
+
+~~~elixir
 {:ok, fresh_session} = ProtoRune.refresh_session(session, client: client)
-```
+~~~
 
-Revoke on logout:
+Revoke the session on logout:
 
-```elixir
+~~~elixir
 {:ok, :revoked} = OAuth.revoke(session, client_id: client.client_id)
-```
+~~~
 
-Per RFC 7009 the server answers success even for unknown tokens, so `{:ok, :revoked}` means the token is gone, not that it was still valid. Returns `{:error, :revocation_not_supported}` when the server declares no revocation endpoint.
+OAuth revocation follows RFC 7009. A successful response means the token is no longer available, including when the token was already unknown. The server may return {:error, :revocation_not_supported} when it has no revocation endpoint.
 
-### SessionManager
-
-`ProtoRune.SessionManager` keeps any session type fresh through the `ProtoRune.Session` behaviour, refreshing at 75% of the remaining lifetime from `session.expires_at` (or assuming 30 minutes when it is absent) and optionally persisting each rotation encrypted:
-
-```elixir
-{ProtoRune.SessionManager,
- session: session,
- store: {ProtoRune.Security.TokenStore.Dets, path: "/var/myapp/tokens.dets"},
- key: key}
-```
-
-OAuth sessions use the same manager, with the OAuth client in `refresh_opts`:
-
-```elixir
-{ProtoRune.SessionManager,
- session: session,
- refresh_opts: [client: client],
- store: {ProtoRune.Security.TokenStore.Dets, path: "/var/myapp/tokens.dets"},
- key: key}
-```
-
-The ProtoRune application starts its Finch HTTP connection pool automatically. `ProtoRune.SessionManager` is opt-in and must be supervised by the host application:
-
-```elixir
-# once, to provision the encryption key:
-key = ProtoRune.Security.generate_key()
-System.put_env("PROTO_RUNE_TOKEN_KEY", ProtoRune.Security.encode_key(key))
-```
-
-```elixir
-# MyApp.Application.start/2
-{:ok, key} = ProtoRune.Security.decode_key(System.fetch_env!("PROTO_RUNE_TOKEN_KEY"))
-
-# session and client are restored or configured by the host application
-children = [
-  {Registry, keys: :unique, name: MyApp.OAuthRegistry},
-  {ProtoRune.SessionManager,
-   session: session,
-   refresh_opts: [client: client],
-   store: {ProtoRune.Security.TokenStore.Dets, path: "/var/myapp/tokens.dets"},
-   key: key,
-   registry: MyApp.OAuthRegistry}
-]
-
-Supervisor.start_link(children, strategy: :one_for_one)
-```
-
-With `:registry` set, any process can fetch the current session by DID:
-
-```elixir
-via = {:via, Registry, {MyApp.OAuthRegistry, "did:plc:abc123"}}
-session = ProtoRune.SessionManager.session(via)
-{:ok, profile} = ProtoRune.Bsky.get_profile(session, "alice.bsky.social")
-```
-
-`logout/1` revokes the refresh token, deletes the stored session and stops the manager:
-
-```elixir
-:ok = ProtoRune.SessionManager.logout(via)
-```
-
-The manager's refresh and revoke telemetry events are `[:proto_rune, :session, ...]`. The deprecated `ProtoRune.Atproto.OAuth.SessionManager` forwarding shim has been removed; use `ProtoRune.SessionManager` for both session types.
-
-### Limitations
-
-- Only public clients are supported (no `private_key_jwt` confidential clients).
+Only public OAuth clients are supported.
