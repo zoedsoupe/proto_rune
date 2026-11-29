@@ -2,11 +2,7 @@ defmodule ProtoRune.HTTPClientTest do
   use ProtoRune.TestCase, async: false
 
   alias ProtoRune.HTTPClient
-
-  setup do
-    put_env(:rate_limit, false)
-    :ok
-  end
+  alias ProtoRune.HTTPClient.RateLimiter
 
   defp ok_response, do: {:ok, %{status: 200, headers: %{}, body: %{}}}
   defp rate_limited(headers \\ %{}), do: {:ok, %{status: 429, headers: headers, body: %{}}}
@@ -96,18 +92,40 @@ defmodule ProtoRune.HTTPClientTest do
                HTTPClient.request(:get, "https://example.com/xrpc/test", [{:retry, retry} | http])
     end
 
-    test "reads retry configuration from the application environment" do
+    test "uses retry options on the request" do
       http = [rate_limited(), ok_response()] |> fake_http_from() |> Keyword.delete(:retry)
 
       test_pid = self()
 
-      put_env(:retry,
+      retry = [
         max_attempts: 2,
         base_delay: 50,
         sleep_fun: fn ms -> send(test_pid, {:slept, ms}) end
+      ]
+
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, "https://example.com/xrpc/test", [{:retry, retry} | http])
+
+      assert_received {:slept, 50}
+    end
+
+    test "uses retry defaults from a supervised instance" do
+      test_pid = self()
+
+      start_supervised!(
+        {ProtoRune,
+         name: __MODULE__,
+         retry: [
+           max_attempts: 2,
+           base_delay: 50,
+           sleep_fun: fn ms -> send(test_pid, {:slept, ms}) end
+         ]}
       )
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, "https://example.com/xrpc/test", http)
+      http = [rate_limited(), ok_response()] |> fake_http_from() |> Keyword.delete(:retry)
+
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, "https://example.com/xrpc/test", [{:instance, __MODULE__} | http])
 
       assert_received {:slept, 50}
     end
@@ -125,42 +143,46 @@ defmodule ProtoRune.HTTPClientTest do
       http = fake_http_from([ok_response(), ok_response(), ok_response()])
 
       {:ok, clock} = Agent.start_link(fn -> 0 end)
+      table = Module.concat(__MODULE__, RequestRateLimiter)
+      start_supervised!({RateLimiter, name: table})
 
-      put_env(:rate_limit,
+      rate_limit = [
+        table: table,
         requests_per_minute: 2,
         now_fun: fn -> Agent.get(clock, & &1) end,
         sleep_fun: fn ms -> Agent.update(clock, &(&1 + ms)) end
-      )
+      ]
 
       url = "https://example.com/xrpc/test"
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, http)
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, http)
+      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
       assert Agent.get(clock, & &1) == 0
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, http)
+      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
       assert Agent.get(clock, & &1) == 60_000
     end
 
     test "tracks different hosts independently" do
       http = fake_http_from([ok_response(), ok_response()])
+      table = Module.concat(__MODULE__, HostRateLimiter)
+      start_supervised!({RateLimiter, name: table})
 
-      put_env(:rate_limit,
+      rate_limit = [
+        table: table,
         requests_per_minute: 1,
         sleep_fun: fn _ms -> raise("must not sleep") end
-      )
+      ]
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, "https://one.example.com/xrpc/test", http)
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, "https://two.example.com/xrpc/test", http)
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, "https://one.example.com/xrpc/test", [{:rate_limit, rate_limit} | http])
+
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, "https://two.example.com/xrpc/test", [{:rate_limit, rate_limit} | http])
     end
 
     test "rate_limit: false disables throttling per request" do
       http = fake_http_from([ok_response(), ok_response()])
-
-      put_env(:rate_limit,
-        requests_per_minute: 1,
-        sleep_fun: fn _ms -> raise("must not sleep") end
-      )
 
       url = "https://example.com/xrpc/test"
 
@@ -169,16 +191,29 @@ defmodule ProtoRune.HTTPClientTest do
     end
 
     test "does not throttle by default" do
-      # The limiter table is created lazily, so its absence proves throttling is off.
-      table = ProtoRune.HTTPClient.RateLimiter
-      if :ets.whereis(table) != :undefined, do: :ets.delete(table)
-
-      put_env(:rate_limit, nil)
-
       assert {:ok, %{status: 200}} =
                HTTPClient.request(:get, "https://example.com/xrpc/test", fake_http_from([ok_response()]))
+    end
 
-      assert :ets.whereis(table) == :undefined
+    test "uses rate-limit defaults from a supervised instance" do
+      {:ok, clock} = Agent.start_link(fn -> 0 end)
+
+      start_supervised!(
+        {ProtoRune,
+         name: __MODULE__,
+         rate_limit: [
+           requests_per_minute: 1,
+           now_fun: fn -> Agent.get(clock, & &1) end,
+           sleep_fun: fn ms -> Agent.update(clock, &(&1 + ms)) end
+         ]}
+      )
+
+      url = "https://example.com/xrpc/test"
+      http = [ok_response(), ok_response()] |> fake_http_from() |> Keyword.delete(:retry)
+
+      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
+      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
+      assert Agent.get(clock, & &1) == 60_000
     end
   end
 end

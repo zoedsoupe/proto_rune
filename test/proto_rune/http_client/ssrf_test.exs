@@ -63,19 +63,22 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
                SSRF.get("https://93.184.216.34/doc", [refuse_private_addresses: true] ++ http)
     end
 
-    test "is enabled through the global config" do
-      put_env(:refuse_private_addresses, true)
+    test "is enabled through a supervised instance" do
+      instance = Module.concat(__MODULE__, GuardInstance)
+      start_supervised!({ProtoRune, name: instance, refuse_private_addresses: true})
       http = fake_http(fn _m, _url, _opts -> flunk("request issued") end)
 
-      assert {:error, :forbidden_address} = SSRF.get("https://127.0.0.1/doc", http)
+      assert {:error, :forbidden_address} =
+               SSRF.get("https://127.0.0.1/doc", [{:instance, instance} | http])
     end
 
-    test "a per-call false overrides the global config" do
-      put_env(:refuse_private_addresses, true)
+    test "a per-call false overrides the instance config" do
+      instance = Module.concat(__MODULE__, OverrideInstance)
+      start_supervised!({ProtoRune, name: instance, refuse_private_addresses: true})
       http = router(%{"https://127.0.0.1/doc" => @ok})
 
       assert {:ok, %{status: 200}} =
-               SSRF.get("https://127.0.0.1/doc", [refuse_private_addresses: false] ++ http)
+               SSRF.get("https://127.0.0.1/doc", [instance: instance, refuse_private_addresses: false] ++ http)
     end
   end
 

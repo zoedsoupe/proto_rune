@@ -18,14 +18,11 @@ defmodule ProtoRune.HTTPClient.SSRF do
       own, so nothing here happens implicitly)
 
   The address guard is off by default so a localhost PDS keeps working. Turn
-  it on globally:
-
-      config :proto_rune, refuse_private_addresses: true
-
-  or per call, through the `:http` options (this also overrides the global
-  setting):
+  it on per call, through the `:http` options, or configure a supervised
+  ProtoRune instance and pass its name:
 
       Identity.resolve_did(did, http: [refuse_private_addresses: true])
+      Identity.resolve_did(did, http: [instance: MyApp.ProtoRune])
 
   ## Known gaps
 
@@ -41,7 +38,6 @@ defmodule ProtoRune.HTTPClient.SSRF do
     that are DID documents, and `ProtoRune.HTTPClient` bounds nothing.
   """
 
-  alias ProtoRune.Config
   alias ProtoRune.HTTPClient
 
   @max_redirects 3
@@ -61,17 +57,28 @@ defmodule ProtoRune.HTTPClient.SSRF do
           | {:error, term()}
   def get(url, opts \\ []) when is_binary(url) do
     {refuse, opts} = Keyword.pop(opts, :refuse_private_addresses)
-    refuse = guard_enabled?(refuse)
     uri = URI.parse(url)
 
-    with :ok <- check_scheme(uri),
+    with {:ok, refuse} <- guard_enabled(refuse, opts),
+         :ok <- check_scheme(uri),
          :ok <- check_address(uri.host, refuse) do
       follow(uri, opts, refuse, @max_redirects)
     end
   end
 
-  defp guard_enabled?(nil), do: Config.get(:refuse_private_addresses) == true
-  defp guard_enabled?(override), do: override == true
+  defp guard_enabled(nil, opts) do
+    case Keyword.get(opts, :instance) do
+      nil ->
+        {:ok, false}
+
+      instance ->
+        with {:ok, config} <- ProtoRune.Instance.fetch(instance) do
+          {:ok, config.refuse_private_addresses == true}
+        end
+    end
+  end
+
+  defp guard_enabled(override, _opts), do: {:ok, override == true}
 
   # A redirect is a second attacker-chosen URL: no skipping the address check, no scheme downgrade.
   defp follow(uri, opts, refuse, hops) do
