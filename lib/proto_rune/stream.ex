@@ -154,10 +154,10 @@ defmodule ProtoRune.Stream do
   defp valid_handler?(handler) when is_pid(handler), do: true
   defp valid_handler?(handler) when is_function(handler, 1), do: true
 
-  defp valid_handler?({module, function})
-       when is_atom(module) and not is_nil(module) and is_atom(function) and not is_nil(function), do: true
-
-  defp valid_handler?(_handler), do: false
+  defp valid_handler?({nil, _}), do: false
+  defp valid_handler?({_, nil}), do: false
+  defp valid_handler?({module, function}) when is_atom(module) and is_atom(function), do: true
+  defp valid_handler?(_), do: false
 
   defp valid_callback?(nil), do: true
   defp valid_callback?(callback), do: is_function(callback, 1)
