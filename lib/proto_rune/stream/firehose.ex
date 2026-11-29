@@ -1,6 +1,6 @@
-defmodule ProtoRune.Firehose.Frame do
+defmodule ProtoRune.Stream.Firehose do
   @moduledoc """
-  Decodes firehose WebSocket frames into `ProtoRune.Firehose.Event` structs.
+  Decodes firehose WebSocket frames into `ProtoRune.Stream.Event` structs.
 
   Each frame received on `com.atproto.sync.subscribeRepos` is the
   concatenation of two CBOR objects: a header and a message-specific
@@ -11,7 +11,9 @@ defmodule ProtoRune.Firehose.Frame do
   alias ProtoRune.CAR
   alias ProtoRune.CBOR
   alias ProtoRune.CID
-  alias ProtoRune.Firehose.Event
+  alias ProtoRune.Stream.Event
+
+  @subscribe_path "/xrpc/com.atproto.sync.subscribeRepos"
 
   @event_types %{
     "#commit" => :commit,
@@ -26,7 +28,7 @@ defmodule ProtoRune.Firehose.Frame do
   @doc """
   Decodes a binary WebSocket frame into an event.
   """
-  @spec decode(binary) :: {:ok, Event.t()} | {:error, atom | tuple}
+  @spec decode(binary()) :: {:ok, Event.t()} | {:error, term()}
   def decode(data) when is_binary(data) do
     with {:ok, header, rest} when is_map(header) <- CBOR.decode(data),
          {:ok, payload, _rest} when is_map(payload) <- CBOR.decode(rest) do
@@ -37,8 +39,17 @@ defmodule ProtoRune.Firehose.Frame do
     end
   end
 
+  @doc """
+  Builds the firehose subscribeRepos URL, optionally resuming from a cursor.
+  """
+  @spec subscribe_url(String.t(), non_neg_integer() | nil) :: String.t()
+  def subscribe_url(relay, cursor) when is_binary(relay) do
+    endpoint = String.trim_trailing(relay, "/") <> @subscribe_path
+    if is_integer(cursor), do: endpoint <> "?cursor=#{cursor}", else: endpoint
+  end
+
   defp build_event(%{"op" => -1}, payload) do
-    {:ok, %Event{type: :error, payload: payload}}
+    {:ok, %Event{source: :firehose, type: :error, payload: payload}}
   end
 
   defp build_event(%{"op" => 1, "t" => "#commit"}, payload) do
@@ -48,9 +59,10 @@ defmodule ProtoRune.Firehose.Frame do
          {:ok, prev_data} <- decode_link(payload["prevData"]) do
       {:ok,
        %Event{
+         source: :firehose,
          type: :commit,
-         seq: payload["seq"],
-         repo: payload["repo"],
+         cursor: payload["seq"],
+         did: payload["repo"],
          time: payload["time"],
          rev: payload["rev"],
          commit: commit,
@@ -66,9 +78,10 @@ defmodule ProtoRune.Firehose.Frame do
   defp build_event(%{"op" => 1, "t" => type}, payload) do
     {:ok,
      %Event{
+       source: :firehose,
        type: Map.get(@event_types, type, :unknown),
-       seq: payload["seq"],
-       repo: payload["did"] || payload["repo"],
+       cursor: payload["seq"],
+       did: payload["did"] || payload["repo"],
        time: payload["time"],
        payload: payload
      }}

@@ -1,6 +1,6 @@
-defmodule ProtoRune.Firehose.Transport.Mint do
+defmodule ProtoRune.Stream.Transport.Mint do
   @moduledoc """
-  `ProtoRune.Firehose.Transport` implementation backed by `Mint` and
+  `ProtoRune.Stream.Transport` implementation backed by `Mint` and
   `Mint.WebSocket`.
 
   Unlike gun, Mint manages nothing: this module owns the receive loop (the
@@ -20,7 +20,7 @@ defmodule ProtoRune.Firehose.Transport.Mint do
   OTP certificate store).
   """
 
-  @behaviour ProtoRune.Firehose.Transport
+  @behaviour ProtoRune.Stream.Transport
 
   defstruct [:conn, :ref, :websocket]
 

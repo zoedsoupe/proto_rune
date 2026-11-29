@@ -37,7 +37,6 @@ defmodule ProtoRune.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:peri, "~> 0.11"},
       {:finch, "~> 0.24", optional: true},
       {:mint_web_socket, "~> 1.0"},
       {:telemetry, "~> 1.4"},

@@ -166,7 +166,7 @@ defmodule ProtoRune.MST do
 
   The proof ties the ops to `root_cid` only; take the root from a commit
   whose signature was verified (see `ProtoRune.Commit.verify/2`).
-  `ProtoRune.Firehose.Event` blocks are keyed by CID string — convert them
+  `ProtoRune.Stream.Event` blocks are keyed by CID string — convert them
   with `ProtoRune.CID.from_string/1` before calling:
 
       blocks =

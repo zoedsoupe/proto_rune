@@ -1,74 +1,47 @@
 defmodule ProtoRune.BotTest do
   use ExUnit.Case, async: true
 
-  alias ProtoRune.Bot.Server
-  alias ProtoRune.StubServer
+  alias ProtoRune.Bot
+  alias ProtoRune.Bot.Consumer
+  alias ProtoRune.Bot.Poller
+  alias ProtoRune.Client
+  alias ProtoRune.XRPC.Error
 
-  defmodule SessionBot do
+  defmodule InitBot do
     @moduledoc false
-    use ProtoRune.Bot, name: __MODULE__, strategy: :polling
+    @behaviour Bot
 
-    def get_identifier, do: "bot.test"
-    def get_password, do: "password"
+    @impl true
+    def init(opts), do: {:ok, Keyword.get(opts, :initial_state, 0)}
 
-    def handle_event(:session, _payload, session), do: send(self(), {:got_session, session})
-
-    def handle_event(event, payload, _session), do: handle_event(event, payload)
+    @impl true
+    def handle_event({:ok_result, _payload}, state), do: {:ok, state + 1}
+    def handle_event({:error_result, _payload}, _state), do: {:error, :failed}
+    def handle_event({_event, _payload}, _state), do: :ok
   end
 
-  # No `use ProtoRune.Bot`, so no handle_event/3 default: dispatch falls back to arity 2.
-  defmodule PlainBot do
+  defmodule BotWithoutInit do
     @moduledoc false
-    @behaviour ProtoRune.Bot
+    @behaviour Bot
 
-    def get_identifier, do: "bot.test"
-    def get_password, do: "password"
-
-    def handle_event(:plain, _payload), do: send(self(), {:got_plain_event})
-    def handle_event(_event, _payload), do: :ok
+    @impl true
+    def handle_event({_event, _payload}, state), do: {:ok, state}
   end
 
-  # Defines the stateful handle_event/4: the server passes the bot state as the
-  # fourth argument and stores the return value as the new state.
-  defmodule StatefulBot do
+  defmodule ConsumerBot do
     @moduledoc false
-    use ProtoRune.Bot, name: __MODULE__, strategy: :polling
+    @behaviour Bot
 
-    def get_identifier, do: "bot.test"
-    def get_password, do: "password"
+    @impl true
+    def init(opts), do: {:ok, Keyword.get(opts, :initial_state, 0)}
 
-    def handle_event(:remember, payload, _session, _state), do: {:remembered, payload[:n]}
-    def handle_event(:recall, _payload, _session, state), do: state
-  end
-
-  # persist_state/1 runs inside the bot server process, so it reports back to the
-  # test through a registered name (same approach as the jetstream handler tests).
-  defmodule PersistBot do
-    @moduledoc false
-    use ProtoRune.Bot, name: __MODULE__, strategy: :polling
-
-    def get_identifier, do: "bot.test"
-    def get_password, do: "password"
-
-    def init_state, do: %{ticks: 0}
-
-    def persist_state(state) do
-      send(:bot_persist_probe, {:persisted, state})
-      :ok
+    @impl true
+    def handle_event({event_type, %{test_pid: test_pid}}, state) do
+      send(test_pid, {:handled, event_type})
+      {:ok, state + 1}
     end
-  end
 
-  defmodule FailingPersistBot do
-    @moduledoc false
-    use ProtoRune.Bot, name: __MODULE__, strategy: :polling
-
-    def get_identifier, do: "bot.test"
-    def get_password, do: "password"
-
-    def persist_state(_state) do
-      send(:bot_persist_error_probe, :persist_called)
-      {:error, :boom}
-    end
+    def handle_event({:fail, _payload}, _state), do: {:error, :failed}
   end
 
   @session %ProtoRune.Atproto.Session{
@@ -78,166 +51,171 @@ defmodule ProtoRune.BotTest do
     handle: "bot.test"
   }
 
-  test "generates a child spec with the bot name as id" do
-    spec = SessionBot.child_spec([])
+  @process_from ~N[2024-01-01 00:00:00]
 
-    assert spec.id == SessionBot
-    assert spec.start == {SessionBot, :start_link, []}
-  end
+  describe "ProtoRune.Bot" do
+    test "initializes bots with or without init/1" do
+      assert {:ok, 4} = Bot.init_bot(InitBot, initial_state: 4)
+      assert {:ok, nil} = Bot.init_bot(BotWithoutInit)
+    end
 
-  test "dispatches events to handle_event/3 with the session when defined" do
-    assert {:noreply, _state} =
-             Server.handle_cast({:handle_event, :session, %{}}, %{
-               name: SessionBot,
-               session: @session
-             })
-
-    assert_receive {:got_session, @session}
-  end
-
-  test "falls back to handle_event/2 when the bot does not define arity 3" do
-    assert {:noreply, _state} =
-             Server.handle_cast({:handle_event, :plain, %{}}, %{name: PlainBot, session: @session})
-
-    assert_receive {:got_plain_event}
-  end
-
-  test "threads the state through handle_event/4 across events" do
-    state = %{name: StatefulBot, session: @session}
-
-    assert {:noreply, state} = Server.handle_cast({:handle_event, :remember, %{n: 1}}, state)
-    assert state[:bot_state] == {:remembered, 1}
-
-    assert {:noreply, state} = Server.handle_cast({:handle_event, :recall, %{}}, state)
-
-    # the second dispatch received the state stored by the first one
-    assert state[:bot_state] == {:remembered, 1}
-  end
-
-  test "keeps the bot state nil when only handle_event/3 is defined" do
-    assert {:noreply, state} =
-             Server.handle_cast({:handle_event, :session, %{}}, %{name: SessionBot, session: @session})
-
-    assert state[:bot_state] == nil
-  end
-
-  test "accepts an optional :persist_interval option" do
-    opts = Server.options_t!(name: StatefulBot, module: StatefulBot, strategy: :polling, persist_interval: 30)
-    assert opts[:persist_interval] == 30
-
-    opts = Server.options_t!(name: StatefulBot, module: StatefulBot, strategy: :polling)
-    assert opts[:persist_interval] == nil
-  end
-
-  test "accepts strategy-specific options from maps" do
-    for {strategy, option, config} <- [
-          {:polling, :polling, %{interval: 10}},
-          {:firehose, :firehose, %{cursor: 123}},
-          {:jetstream, :jetstream, %{wanted_collections: ["app.bsky.feed.post"]}}
-        ] do
-      opts =
-        %{name: StatefulBot, strategy: strategy}
-        |> Map.put(option, config)
-        |> Server.options_t!()
-
-      assert opts[:strategy] == strategy
-      assert opts[option]
+    test "normalizes callback results from dispatch" do
+      assert {:ok, 2} = Bot.dispatch(InitBot, {:ok_result, nil}, 1)
+      assert {:ok, 1} = Bot.dispatch(InitBot, {:anything, nil}, 1)
+      assert {:error, :failed} = Bot.dispatch(InitBot, {:error_result, nil}, 1)
     end
   end
 
-  @pds_did "did:plc:test"
+  describe "ProtoRune.Bot.Consumer" do
+    test "handles bot and stream messages and synchronous events" do
+      consumer = start_consumer()
 
-  describe "optional state persistence" do
-    test "seeds the state from init_state/0 and persists it on each tick" do
-      Process.register(self(), :bot_persist_probe)
-      {:ok, server} = StubServer.open()
-      stub_pds(server)
-      start_bot(server, PersistBot, persist_interval: 1)
+      send(consumer, {:bot_event, {:mention, %{test_pid: self()}}})
+      assert_receive {:handled, :mention}
+      assert eventually(fn -> Consumer.state(consumer) == 1 end)
 
-      # the first tick carries the state seeded by init_state/0
-      assert_eventually(fn -> match?({:ok, %{ticks: 0}}, receive_persisted()) end, 60)
+      send(consumer, {:stream, %{test_pid: self()}})
+      assert_receive {:handled, :stream}
+      assert eventually(fn -> Consumer.state(consumer) == 2 end)
 
-      # the tick reschedules itself: a second one arrives without any new event
-      assert_eventually(fn -> receive_persisted() != nil end, 60)
+      assert {:ok, 3} = Consumer.handle_event(consumer, {:reply, %{test_pid: self()}})
+      assert_receive {:handled, :reply}
+      assert Consumer.state(consumer) == 3
     end
 
-    test "tolerates a persist_state/1 that returns an error" do
-      Process.register(self(), :bot_persist_error_probe)
-      {:ok, server} = StubServer.open()
-      stub_pds(server)
-      {name, pid} = start_bot(server, FailingPersistBot, persist_interval: 1)
+    test "keeps state and reports errors from synchronous dispatch" do
+      consumer = start_consumer()
 
-      assert_eventually(fn -> receive_persist_called() == :ok end, 60)
-      assert_eventually(fn -> receive_persist_called() == :ok end, 60)
-
-      # the error is logged, never fatal
-      assert Process.alive?(pid)
-      assert Process.whereis(name) == pid
+      assert {:error, :failed} = Consumer.handle_event(consumer, {:fail, %{}})
+      assert Consumer.state(consumer) == 0
     end
-  end
 
-  defp stub_pds(server) do
-    json = fn body -> {200, [{"content-type", "application/json"}], JSON.encode!(body)} end
-
-    StubServer.expect(server, "POST", "/xrpc/com.atproto.server.createSession", fn _req ->
-      json.(%{"accessJwt" => "access", "refreshJwt" => "refresh", "handle" => "bot.test", "did" => @pds_did})
-    end)
-
-    StubServer.expect(server, "GET", "/xrpc/app.bsky.actor.getProfile", fn _req ->
-      json.(%{"did" => @pds_did, "handle" => "bot.test"})
-    end)
-
-    StubServer.expect(server, "GET", "/xrpc/app.bsky.notification.listNotifications", fn _req ->
-      json.(%{"notifications" => [], "cursor" => nil})
-    end)
-  end
-
-  defp start_bot(server, module, extra_opts) do
-    opts =
-      [
-        name: :"bot_#{System.unique_integer([:positive])}",
-        module: module,
-        strategy: :polling,
-        polling: %{interval: 60},
-        service: server.url,
-        identifier: "bot.test",
-        password: "password"
-      ] ++ extra_opts
-
-    pid = start_supervised!({Server, opts})
-    {opts[:name], pid}
-  end
-
-  # Drains one persisted report from the mailbox; nil leaves the test waiting on
-  # the next assert_eventually attempt.
-  defp receive_persisted do
-    receive do
-      {:persisted, state} -> {:ok, state}
-    after
-      0 -> nil
+    test "returns invalid options errors for bad configuration" do
+      assert {:error, {:invalid_options, _reason}} = Consumer.start_link([])
+      assert {:error, {:invalid_options, _reason}} = Consumer.start_link(bot: self())
     end
   end
 
-  defp receive_persist_called do
-    receive do
-      :persist_called -> :ok
-    after
-      0 -> nil
+  describe "ProtoRune.Bot.Poller" do
+    test "dispatches each supported notification type" do
+      notifications = [
+        notification("follow", "2024-01-07T00:00:00"),
+        notification(
+          "repost",
+          "2024-01-06T00:00:00",
+          "at://did:plc:test/app.bsky.feed.post/repost"
+        ),
+        notification("like", "2024-01-05T00:00:00", "at://did:plc:test/app.bsky.feed.post/like"),
+        notification("quote", "2024-01-04T00:00:00"),
+        notification("reply", "2024-01-03T00:00:00"),
+        notification("mention", "2024-01-02T00:00:00")
+      ]
+
+      start_poller(self(), fn request ->
+        if String.contains?(request.url, "getPostThread") do
+          success(%{"thread" => %{}})
+        else
+          success(%{"notifications" => notifications})
+        end
+      end)
+
+      event_types = for _ <- 1..6, do: receive_event_type()
+
+      assert Enum.sort(event_types) ==
+               Enum.sort([:mention, :reply, :quote, :like, :repost, :follow])
+    end
+
+    test "wraps listNotifications errors in a reason map" do
+      start_poller(self(), fn _request -> error(500, %{"error" => "ServerError"}) end)
+
+      assert_receive {:bot_event, {:error, %{reason: %Error{http_status: 500}}}}
+    end
+
+    test "wraps getPostThread errors in a reason map" do
+      notifications = [notification("mention", "2024-01-02T00:00:00")]
+
+      start_poller(self(), fn request ->
+        if String.contains?(request.url, "getPostThread") do
+          error(500, %{"error" => "ServerError"})
+        else
+          success(%{"notifications" => notifications})
+        end
+      end)
+
+      assert_receive {:bot_event, {:error, %{reason: %Error{http_status: 500}}}}
+    end
+
+    test "uses Retry-After for rate-limit backoff" do
+      test_pid = self()
+
+      client =
+        Client.new(@session,
+          handler: fn _request, _opts ->
+            send(test_pid, :poll_requested)
+            {:ok, %{status: 429, headers: %{"retry-after" => ["30"]}, body: %{}}}
+          end
+        )
+
+      start_supervised!({Poller, client: client, handler: self(), interval: 1, process_from: @process_from})
+      assert_receive :poll_requested
+      refute_receive :poll_requested, 100
+      refute_receive {:bot_event, _event}, 0
+    end
+
+    test "returns invalid options errors for bad configuration" do
+      assert {:error, {:invalid_options, _reason}} = Poller.start_link([])
+      assert {:error, {:invalid_options, _reason}} = Poller.start_link(client: @session)
+
+      assert {:error, {:invalid_options, _reason}} =
+               Poller.start_link(client: :invalid, handler: self())
+    end
+
+    test "child specs use the configured name as id" do
+      spec = Poller.child_spec(name: :poller, client: @session, handler: self())
+      assert spec.id == :poller
     end
   end
 
-  # Same helper as the session manager tests: the persistence tick arrives
-  # asynchronously from the bot server process.
-  defp assert_eventually(fun, attempts) do
+  defp start_consumer do
+    start_supervised!({Consumer, bot: ConsumerBot, init_opts: [initial_state: 0]})
+  end
+
+  defp start_poller(handler, response_fun) do
+    client =
+      Client.new(@session,
+        handler: fn request, _opts -> response_fun.(request) end
+      )
+
+    start_supervised!({Poller, client: client, handler: handler, interval: 60, process_from: @process_from})
+  end
+
+  defp notification(reason, indexed_at, reason_subject \\ nil) do
+    %{
+      "reason" => reason,
+      "uri" => "at://did:plc:test/app.bsky.feed.post/#{reason}",
+      "reasonSubject" => reason_subject,
+      "author" => %{"handle" => "author.test"},
+      "indexedAt" => indexed_at
+    }
+  end
+
+  defp receive_event_type do
+    assert_receive {:bot_event, {event_type, _payload}}, 1_000
+    event_type
+  end
+
+  defp success(body), do: {:ok, %{status: 200, headers: %{}, body: body}}
+  defp error(status, body), do: {:ok, %{status: status, headers: %{}, body: body}}
+
+  defp eventually(fun, attempts \\ 20)
+  defp eventually(fun, 0), do: fun.()
+
+  defp eventually(fun, attempts) do
     if fun.() do
-      :ok
+      true
     else
-      if attempts == 0 do
-        flunk("condition not met in time")
-      else
-        Process.sleep(50)
-        assert_eventually(fun, attempts - 1)
-      end
+      Process.sleep(5)
+      eventually(fun, attempts - 1)
     end
   end
 end

@@ -67,7 +67,7 @@ defmodule ProtoRune.CID do
   Accepts either a raw DAG-CBOR CID link (`{:tag, 42, bytes}`) or an
   already-parsed CID, which makes the function safe to apply to blocks
   decoded by either `ProtoRune.Atproto.Sync.parse_car/1` (raw links) or
-  `ProtoRune.Firehose.Frame` (resolved links).
+  `ProtoRune.Stream.Firehose` (resolved links).
 
   DAG-CBOR prefixes the binary CID with a single `0x00` byte for historical
   multibase reasons.

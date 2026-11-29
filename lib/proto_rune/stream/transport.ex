@@ -1,12 +1,12 @@
-defmodule ProtoRune.Firehose.Transport do
+defmodule ProtoRune.Stream.Transport do
   @moduledoc """
-  Behaviour for the WebSocket transport used by `ProtoRune.Firehose`.
+  Behaviour for the WebSocket transport used by `ProtoRune.Stream`.
 
   A transport owns the underlying connection and translates the BEAM
   messages it receives into firehose frames. The default implementation is
-  `ProtoRune.Firehose.Transport.Mint`; a different implementation can be
+  `ProtoRune.Stream.Transport.Mint`; a different implementation can be
   injected through the `:transport` and `:transport_opts` options of
-  `ProtoRune.Firehose.start_link/1`, which is how the connection lifecycle
+  `ProtoRune.Stream.start_link/1`, which is how the connection lifecycle
   is exercised in tests.
   """
 
@@ -16,8 +16,8 @@ defmodule ProtoRune.Firehose.Transport do
   @typedoc """
   A decoded WebSocket frame: a binary or text payload, or a close signal.
 
-  The CBOR firehose (`ProtoRune.Firehose`) uses binary frames; Jetstream
-  (`ProtoRune.Jetstream`) uses text frames carrying JSON.
+  The CBOR firehose (`ProtoRune.Stream`) uses binary frames; Jetstream
+  (`ProtoRune.Stream.Jetstream`) uses text frames carrying JSON.
   """
   @type frame :: {:binary, binary} | {:text, binary} | :closed
 

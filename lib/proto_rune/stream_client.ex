@@ -1,11 +1,9 @@
 defmodule ProtoRune.StreamClient do
   @moduledoc false
 
-  # Shared WebSocket consumer backing `ProtoRune.Firehose` and
-  # `ProtoRune.Jetstream`. The two streams differ only in how they build
-  # the subscribe URL, which frame kind they speak and how a frame decodes
-  # into an event; connection lifecycle, backoff, cursor tracking and
-  # handler delivery live here.
+  # Shared WebSocket consumer backing ProtoRune.Stream. Protocol-specific
+  # decoders and subscribe URLs are supplied in its config; connection
+  # lifecycle, backoff, cursor tracking and handler delivery live here.
   #
   # Config keys:
   #
@@ -13,13 +11,13 @@ defmodule ProtoRune.StreamClient do
   #   * `:url_fun` - `(cursor :: integer | nil -> String.t())`
   #   * `:frame` - `:binary` (CBOR firehose) or `:text` (JSON jetstream)
   #   * `:decode_fun` - `(binary -> {:ok, event, cursor | nil} | {:error, term})`
-  #   * `:tag` - message tag for pid handlers (`:firehose` | `:jetstream`)
+  #   * `:tag` - message tag for pid handlers
   #   * `:label` - log label (e.g. "firehose at wss://bsky.network")
   #   * `:cursor` - initial cursor, `nil` for live
   #   * `:auto_reconnect`, `:backoff_initial`, `:backoff_max`
   #   * `:transport`, `:transport_opts`
-  #   * `:stop_reason` - atom head of the stop reason when
-  #     `:auto_reconnect` is false (e.g. `:firehose_disconnected`)
+  #   * `:on_cursor` - optional callback invoked after an integer cursor is received
+  #   * `:stop_reason` - atom head of the stop reason when reconnect is disabled
 
   use GenServer
 
@@ -108,6 +106,11 @@ defmodule ProtoRune.StreamClient do
     case state.decode_fun.(data) do
       {:ok, event, cursor} ->
         deliver(state.handler, state.tag, event)
+
+        if is_integer(cursor) and is_function(Map.get(state, :on_cursor), 1) do
+          state.on_cursor.(cursor)
+        end
+
         %{state | cursor: cursor || state.cursor}
 
       {:error, reason} ->

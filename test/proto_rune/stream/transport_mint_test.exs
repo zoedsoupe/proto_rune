@@ -1,13 +1,13 @@
-defmodule ProtoRune.Firehose.Transport.MintTest do
+defmodule ProtoRune.Stream.Transport.MintTest do
   @moduledoc """
-  Exercises `ProtoRune.Firehose.Transport.Mint` against a minimal local
+  Exercises `ProtoRune.Stream.Transport.Mint` against a minimal local
   WebSocket server: real TCP handshake, frames, ping/pong and close, no
   network and no TLS.
   """
 
   use ExUnit.Case, async: true
 
-  alias ProtoRune.Firehose.Transport.Mint
+  alias ProtoRune.Stream.Transport.Mint
 
   @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 

@@ -1,311 +1,324 @@
 defmodule ProtoRune.Bot.Poller do
   @moduledoc """
-  A GenServer module that handles periodic polling of notifications for a bot, and dispatches
-  these notifications to the appropriate handler functions within the bot.
+  Opt-in GenServer that polls Bluesky notifications and delivers bot events.
 
-  The `Poller` connects to the ATProto or Bluesky notification systems and periodically polls
-  for new notifications, processes them, and dispatches them as events to the bot server. It
-  handles various types of notifications including replies, mentions, likes, reposts, and follows.
-
-  ## Features
-
-  - Periodic polling of notifications based on a customizable interval.
-  - Supports exponential backoff in case of rate limiting or errors.
-  - Handles session refresh when required.
-  - Dispatches notifications like replies, mentions, quotes, likes, reposts, and follows to the bot.
-  - Extensible to handle other types of notifications and custom behavior.
-
-  ## Options
-
-  - `:name` (required) - The name of the GenServer instance.
-  - `:interval` (required) - The polling interval in seconds for checking new notifications.
-  - `:process_from` - Start processing notifications from this date/time (default: now).
-    Notifications indexed strictly after it are dispatched on the first poll.
-  - `:last_seen` - The last seen date of notifications.
-  - `:attempt` - Number of polling attempts, used for backoff.
-  - `:server_pid` (required) - The server process that handles events from the poller.
-  - `:session` (required) - The session information used to authenticate API requests.
-
-  Only the first page of notifications is fetched per cycle. If more than one
-  page of new notifications accumulates between polls, older pages are missed;
-  size `:interval` so the bot is polled more often than notifications arrive.
-
-  ## Functions
-
-  - `start_link/1`: Starts the `Poller` process with the given options.
-
-  Each cycle fetches the latest notifications and dispatches the ones newer
-  than the watermark to the bot server; on rate limits the poller backs off
-  exponentially before the next poll.
-
-  ## Example
-
-  You can start the poller like this:
-
-  ```elixir
-  ProtoRune.Bot.Poller.start_link([
-    name: :my_bot_poller,
-    interval: 30,
-    session: my_session,
-    server_pid: self()
-  ])
-  ```
-
-  The poller will then periodically fetch notifications and dispatch them to the bot server based on the event type.
-
-  ## Backoff Strategy
-
-  The poller implements an exponential backoff strategy when rate-limited or in case of errors.
-  The backoff starts with the defined `interval` and increases exponentially with each failed attempt,
-  up to a maximum of 5 minutes. A successful poll resets the attempt count.
-
-  ## Internal State
-
-  The `State` struct is used to keep track of:
-  - `name`: The name of the poller process.
-  - `interval`: The polling interval in seconds.
-  - `process_from`: The timestamp the first poll starts processing from.
-  - `last_seen`: The last notification timestamp.
-  - `attempt`: The number of consecutive rate-limited attempts.
-  - `session`: The current session for API requests.
-  - `server_pid`: The PID of the server handling the notifications.
-
-  ## Telemetry
-
-  The poller emits the following `:telemetry` events (see the `ProtoRune.Bot`
-  moduledoc for the full list of bot events):
-
-  - `[:proto_rune, :bot, :poll, :start]` / `[:proto_rune, :bot, :poll, :stop]` /
-    `[:proto_rune, :bot, :poll, :exception]` - wrap each polling cycle via
-    `:telemetry.span/3`. Metadata includes `:poller` (the poller process name).
-  - `[:proto_rune, :bot, :rate_limited]` - emitted when a poll hits an API rate
-    limit, with measurement `%{count: 1}` and metadata `:poller`, `:retry_in`
-    (milliseconds until the next poll) and `:attempt` (consecutive rate-limited
-    attempts).
+  Add the poller to a supervision tree and provide a client and event handler.
+  It does not authenticate or manage credentials; use `update_client/2` when a
+  refreshed client or session is available.
   """
 
   use GenServer
 
   alias ProtoRune.Atproto
-  alias ProtoRune.Bot.Poller.State
+  alias ProtoRune.Bot
+  alias ProtoRune.Client
   alias ProtoRune.HTTPClient.Backoff
   alias ProtoRune.XRPC
+  alias ProtoRune.XRPC.Error
 
-  require Logger
+  @max_backoff to_timeout(minute: 5)
 
-  @type option ::
-          {:name, atom}
-          | {:interval, integer}
-          | {:process_from, NaiveDateTime.t()}
-          | {:last_seen, Date.t()}
-          | {:attempt, integer}
-          | {:server_pid, pid}
-          | {:session, ProtoRune.Session.t()}
-  @type kwargs :: nonempty_list(option)
+  @type handler :: pid() | (Bot.event() -> term()) | {module(), atom()}
 
-  @spec start_link(kwargs) :: GenServer.on_start()
-  def start_link(opts) do
-    name = Access.fetch!(opts, :name)
-    GenServer.start_link(__MODULE__, opts, name: name)
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts \\ []) do
+    case validate_options(opts) do
+      {:ok, state, name} ->
+        server_opts = if is_nil(name), do: [], else: [name: name]
+        GenServer.start_link(__MODULE__, state, server_opts)
+
+      {:error, reason} ->
+        {:error, {:invalid_options, reason}}
+    end
+  end
+
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(opts) do
+    %{
+      id: Keyword.get(opts, :name, __MODULE__),
+      start: {__MODULE__, :start_link, [opts]},
+      restart: :permanent,
+      shutdown: 5_000,
+      type: :worker
+    }
+  end
+
+  @doc "Replaces the client or its session without restarting the poller."
+  @spec update_client(GenServer.server(), Client.t() | ProtoRune.Session.t()) :: :ok
+  def update_client(server, client), do: GenServer.cast(server, {:update_client, client})
+
+  @impl true
+  def init(state) do
+    {:ok, %{state | name: state.name || self()}, {:continue, :poll}}
   end
 
   @impl true
-  def init(opts) do
-    {:ok, state} = State.new(opts)
-    {:ok, state, {:continue, :poll}}
-  end
+  def handle_continue(:poll, state), do: {:noreply, poll(state)}
 
   @impl true
-  def handle_continue(:poll, %State{} = state) do
-    {:ok, state} = poll_notifications(state)
-    {:noreply, state}
-  end
+  def handle_info(:poll, state), do: {:noreply, poll(state)}
 
   @impl true
-  def handle_info(:poll, %State{} = state) do
-    {:ok, state} = poll_notifications(state)
-    {:noreply, state}
+  def handle_cast({:update_client, %Client{} = client}, state) do
+    {:noreply, %{state | client: client}}
   end
 
-  def handle_info({:refresh_session, session}, %State{} = state) do
-    {:noreply, %{state | session: session}}
+  def handle_cast({:update_client, %{__struct__: module} = session}, state) when is_atom(module) do
+    if session_module?(module) do
+      {:noreply, %{state | client: %{state.client | session: session}}}
+    else
+      {:noreply, state}
+    end
   end
 
-  @impl true
-  def format_status(%{log: log, state: state}) do
-    %{log: log, state: Map.take(state, [:name, :interval, :process_from, :last_seen, :attempt])}
-  end
+  def handle_cast({:update_client, _client}, state), do: {:noreply, state}
 
-  def format_status(key), do: key
-
-  @spec poll_notifications(State.t()) :: {:ok, State.t()}
-  defp poll_notifications(%State{} = state) do
+  defp poll(state) do
     metadata = %{poller: state.name}
 
     :telemetry.span([:proto_rune, :bot, :poll], metadata, fn ->
-      {do_poll(state), metadata}
+      next_state = do_poll(state)
+      {next_state, metadata}
     end)
   end
 
-  defp do_poll(%State{} = state) do
-    case XRPC.get(state.session, "app.bsky.notification.listNotifications", http: state.http) do
-      {:ok, data} -> handle_notifications(state, data)
-      {:error, %XRPC.Error{reason: :rate_limited, retry_after: retry_after}} -> handle_rate_limited(state, retry_after)
-      {:error, reason} -> handle_error(state, reason)
+  defp do_poll(state) do
+    case XRPC.get(state.client, "app.bsky.notification.listNotifications") do
+      {:ok, %{"notifications" => notifications}} when is_list(notifications) ->
+        handle_notifications(state, notifications)
+
+      {:ok, data} when is_map(data) ->
+        handle_notifications(state, Map.get(data, "notifications", []))
+
+      {:error, %Error{reason: :rate_limited, retry_after: retry_after}} ->
+        handle_rate_limited(state, retry_after)
+
+      {:error, reason} ->
+        deliver_event(state.handler, {:error, %{reason: reason}})
+        schedule_poll(state, state.interval * 1_000)
+        state
+
+      other ->
+        deliver_event(state.handler, {:error, %{reason: {:invalid_response, other}}})
+        schedule_poll(state, state.interval * 1_000)
+        state
     end
   end
 
-  # Each cycle outcome schedules the next poll exactly once; rate limits inside handle_rate_limited/2.
-  defp handle_notifications(%State{} = state, %{"notifications" => []}) do
-    schedule_polling(state)
-    {:ok, %{state | attempt: 0}}
+  defp handle_notifications(state, []) do
+    schedule_poll(state, state.interval * 1_000)
+    %{state | attempt: 0}
   end
 
-  defp handle_notifications(%State{} = state, data) do
-    last_seen = state.last_seen || state.process_from
+  defp handle_notifications(state, notifications) do
+    watermark = state.last_seen || state.process_from
 
-    data["notifications"]
-    |> Enum.filter(&after_last_seen?(&1, last_seen))
-    |> Enum.each(fn notification ->
-      Task.start(fn ->
-        dispatch_notification(state, notification)
-      end)
+    notifications
+    |> Enum.filter(&after_watermark?(&1, watermark))
+    |> Enum.each(&dispatch_notification(state, &1))
+
+    schedule_poll(state, state.interval * 1_000)
+
+    case newest_indexed_at(notifications) do
+      %NaiveDateTime{} = last_seen -> %{state | last_seen: last_seen, attempt: 0}
+      nil -> %{state | attempt: 0}
+    end
+  end
+
+  defp after_watermark?(%{"indexedAt" => value}, watermark) when is_binary(value) do
+    case NaiveDateTime.from_iso8601(value) do
+      {:ok, indexed_at} -> NaiveDateTime.after?(indexed_at, watermark)
+      {:error, _reason} -> false
+    end
+  end
+
+  defp after_watermark?(_notification, _watermark), do: false
+
+  # Notification lists are returned newest-first, so the first valid timestamp
+  # is the watermark for the next cycle.
+  defp newest_indexed_at(notifications) do
+    Enum.find_value(notifications, fn
+      %{"indexedAt" => value} when is_binary(value) ->
+        case NaiveDateTime.from_iso8601(value) do
+          {:ok, indexed_at} -> indexed_at
+          {:error, _reason} -> nil
+        end
+
+      _notification ->
+        nil
     end)
-
-    schedule_polling(state)
-
-    {:ok, %{state | last_seen: newest_indexed_at(data), attempt: 0}}
   end
 
-  # Notifications arrive newest-first; the first one marks the new watermark.
-  defp newest_indexed_at(data) do
-    {:ok, indexed_at} = NaiveDateTime.from_iso8601(List.first(data["notifications"])["indexedAt"])
-    indexed_at
-  end
+  defp handle_rate_limited(state, retry_after) do
+    retry_after = Backoff.parse_retry_after(retry_after)
 
-  defp after_last_seen?(notification, last_seen) do
-    case NaiveDateTime.from_iso8601(notification["indexedAt"]) do
-      {:ok, indexed_at} -> NaiveDateTime.after?(indexed_at, last_seen)
-      _other -> false
-    end
-  end
+    delay =
+      Backoff.delay(state.attempt + 1,
+        base_delay: state.interval * 1_000,
+        max_delay: @max_backoff,
+        retry_after: retry_after
+      )
 
-  defp handle_rate_limited(%State{} = state, retry_after) do
-    interval = retry_interval(retry_after) || backoff(state)
+    attempt = state.attempt + 1
 
     :telemetry.execute(
       [:proto_rune, :bot, :rate_limited],
       %{count: 1},
-      %{poller: state.name, retry_in: interval, attempt: state.attempt + 1}
+      %{poller: state.name, retry_in: delay, attempt: attempt}
     )
 
-    Process.send_after(self(), :poll, interval)
-    {:ok, %{state | attempt: state.attempt + 1}}
+    schedule_poll(state, delay)
+    %{state | attempt: attempt}
   end
 
-  # The `Retry-After` header value holds seconds; plain integers are
-  # already milliseconds.
-  defp retry_interval(nil), do: nil
-  defp retry_interval(ms) when is_integer(ms) and ms > 0, do: ms
+  defp dispatch_notification(state, %{"reason" => "mention", "uri" => uri}) do
+    dispatch_thread(state, :mention, uri, & &1)
+  end
 
-  defp retry_interval(seconds) when is_binary(seconds) do
-    case Integer.parse(seconds) do
-      {secs, ""} -> to_timeout(second: secs)
-      _invalid -> nil
+  defp dispatch_notification(state, %{"reason" => "reply", "uri" => uri}) do
+    dispatch_thread(state, :reply, uri, & &1)
+  end
+
+  defp dispatch_notification(state, %{"reason" => "quote", "uri" => uri}) do
+    dispatch_thread(state, :quote, uri, & &1)
+  end
+
+  defp dispatch_notification(state, %{"reason" => "repost"} = notification) do
+    uri = notification["reasonSubject"]
+
+    dispatch_thread(state, :repost, uri, fn post ->
+      %{user: notification["author"], post: post, uri: notification["uri"]}
+    end)
+  end
+
+  defp dispatch_notification(state, %{"reason" => "like"} = notification) do
+    reason_subject = notification["reasonSubject"]
+
+    with {:ok, {_repo, "app.bsky.feed.post", _rkey}} <- Atproto.parse_at_uri(reason_subject) do
+      dispatch_thread(state, :like, reason_subject, fn subject ->
+        %{uri: notification["uri"], user: notification["author"], subject: subject}
+      end)
     end
   end
 
-  defp handle_error(%State{server_pid: pid} = state, reason) do
-    send(pid, {:handle_event, :error, %{reason: reason}})
-    schedule_polling(state)
-    {:ok, state}
+  defp dispatch_notification(state, %{"reason" => "follow"} = notification) do
+    deliver_event(state.handler, {
+      :follow,
+      %{user: notification["author"], uri: notification["uri"]}
+    })
   end
 
-  defp dispatch_notification(%State{} = state, %{"reason" => "reply", "uri" => uri}) do
-    # credo:disable-for-next-line Credo.Check.Design.TagTODO
-    # TODO ignore replies that aren't to the bot
-    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
-           params: %{"uri" => uri},
-           http: state.http
-         ) do
-      {:ok, data} -> send(state.server_pid, {:handle_event, :reply, data})
-      {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
-    end
-  end
+  defp dispatch_notification(_state, _notification), do: :ok
 
-  defp dispatch_notification(%State{} = state, %{"reason" => "quote", "uri" => uri}) do
-    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
-           params: %{"uri" => uri},
-           http: state.http
-         ) do
-      {:ok, data} -> send(state.server_pid, {:handle_event, :quote, data})
-      {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
-    end
-  end
-
-  defp dispatch_notification(%State{} = state, %{"reason" => "mention", "uri" => uri}) do
-    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
-           params: %{"uri" => uri},
-           http: state.http
-         ) do
-      {:ok, data} -> send(state.server_pid, {:handle_event, :mention, data})
-      {:error, reason} -> send(state.server_pid, {:handle_event, :error, reason})
-    end
-  end
-
-  defp dispatch_notification(%State{} = state, %{"reason" => "repost"} = notf) do
-    case XRPC.get(state.session, "app.bsky.feed.getPostThread",
-           params: %{"uri" => notf["reasonSubject"]},
-           http: state.http
-         ) do
+  defp dispatch_thread(state, event_type, uri, payload_fun) do
+    case XRPC.get(state.client, "app.bsky.feed.getPostThread", params: %{"uri" => uri}) do
       {:ok, data} ->
-        send(
-          state.server_pid,
-          {:handle_event, :repost, %{user: notf["author"], post: data, uri: notf["uri"]}}
-        )
+        deliver_event(state.handler, {event_type, payload_fun.(data)})
 
       {:error, reason} ->
-        send(state.server_pid, {:handle_event, :error, reason})
+        deliver_event(state.handler, {:error, %{reason: reason}})
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{"reason" => "like"} = notf) do
-    reason_subject = notf["reasonSubject"]
+  defp deliver_event(pid, event) when is_pid(pid), do: send(pid, {:bot_event, event})
+  defp deliver_event(fun, event) when is_function(fun, 1), do: fun.(event)
+  defp deliver_event({module, function}, event), do: apply(module, function, [event])
 
-    with {:ok, {_repo, collection, _rkey}} <- Atproto.parse_at_uri(reason_subject),
-         true <- collection == "app.bsky.feed.post" do
-      case XRPC.get(state.session, "app.bsky.feed.getPostThread",
-             params: %{"uri" => reason_subject},
-             http: state.http
-           ) do
-        {:ok, data} ->
-          send(
-            state.server_pid,
-            {:handle_event, :like, %{uri: notf["uri"], user: notf["author"], subject: data}}
-          )
+  defp schedule_poll(_state, delay), do: Process.send_after(self(), :poll, delay)
 
-        {:error, reason} ->
-          send(state.server_pid, {:handle_event, :error, reason})
+  defp validate_options(opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      with {:ok, client} <- required_client(opts),
+           {:ok, handler} <- required_handler(opts),
+           {:ok, interval} <- validate_interval(Keyword.get(opts, :interval, 30)),
+           {:ok, process_from} <-
+             validate_process_from(Keyword.get(opts, :process_from, NaiveDateTime.utc_now())),
+           {:ok, name} <- validate_name(Keyword.get(opts, :name)) do
+        state = %{
+          client: client,
+          handler: handler,
+          interval: interval,
+          process_from: process_from,
+          last_seen: nil,
+          attempt: 0,
+          name: name
+        }
+
+        {:ok, state, name}
       end
+    else
+      {:error, :expected_keyword_list}
     end
   end
 
-  defp dispatch_notification(%State{} = state, %{"reason" => "follow"} = notf) do
-    send(state.server_pid, {:handle_event, :follow, %{user: notf["author"], uri: notf["uri"]}})
+  defp validate_options(_opts), do: {:error, :expected_keyword_list}
+
+  defp required_client(opts) do
+    case Keyword.fetch(opts, :client) do
+      {:ok, client} -> normalize_client(client)
+      :error -> {:error, :client_required}
+    end
   end
 
-  defp dispatch_notification(_state, %{"reason" => reason}) do
-    Logger.warning("[#{__MODULE__}] ==> Unhandled notification reason: #{inspect(reason)}")
+  defp normalize_client(%Client{} = client), do: {:ok, client}
+
+  defp normalize_client(%{__struct__: module} = session) when is_atom(module) do
+    if session_module?(module) do
+      {:ok, Client.new(session)}
+    else
+      {:error, :invalid_client}
+    end
   end
 
-  @max_backoff to_timeout(minute: 5)
+  defp normalize_client(_client), do: {:error, :invalid_client}
 
-  # implement exponential backoff
-  defp backoff(%State{interval: interval, attempt: attempt}) do
-    Backoff.delay(attempt + 1, base_delay: to_timeout(second: interval), max_delay: @max_backoff)
+  defp session_module?(module) do
+    function_exported?(module, :service_url, 1) and
+      function_exported?(module, :authorization_headers, 3)
   end
 
-  defp schedule_polling(%State{interval: interval}) do
-    Process.send_after(self(), :poll, to_timeout(second: interval))
+  defp required_handler(opts) do
+    case Keyword.fetch(opts, :handler) do
+      {:ok, handler} -> validate_handler(handler)
+      :error -> {:error, :handler_required}
+    end
   end
+
+  defp validate_handler(handler) when is_pid(handler), do: {:ok, handler}
+  defp validate_handler(handler) when is_function(handler, 1), do: {:ok, handler}
+
+  defp validate_handler({module, function}) when is_atom(module) and is_atom(function) do
+    if function_exported?(module, function, 1) do
+      {:ok, {module, function}}
+    else
+      {:error, :invalid_handler}
+    end
+  end
+
+  defp validate_handler(_handler), do: {:error, :invalid_handler}
+
+  defp validate_interval(interval) when is_integer(interval) and interval > 0, do: {:ok, interval}
+
+  defp validate_interval(_interval), do: {:error, :invalid_interval}
+
+  defp validate_process_from(%NaiveDateTime{} = process_from), do: {:ok, process_from}
+  defp validate_process_from(_process_from), do: {:error, :invalid_process_from}
+
+  defp validate_name(nil), do: {:ok, nil}
+  defp validate_name(name) when is_atom(name), do: {:ok, name}
+  defp validate_name({:global, _name} = name), do: {:ok, name}
+
+  defp validate_name({:via, module, _name} = name) when is_atom(module) do
+    callbacks = [register_name: 2, whereis_name: 1, unregister_name: 1, send: 2]
+
+    if Enum.all?(callbacks, fn {function, arity} ->
+         function_exported?(module, function, arity)
+       end) do
+      {:ok, name}
+    else
+      {:error, :invalid_name}
+    end
+  end
+
+  defp validate_name(_name), do: {:error, :invalid_name}
 end

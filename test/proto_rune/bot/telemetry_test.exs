@@ -1,44 +1,55 @@
 defmodule ProtoRune.Bot.TelemetryTest do
-  use ProtoRune.TestCase, async: true
+  use ExUnit.Case, async: true
 
+  alias ProtoRune.Bot.Consumer
   alias ProtoRune.Bot.Poller
-  alias ProtoRune.Bot.Server
+  alias ProtoRune.Client
 
-  @events [
-    [:proto_rune, :bot, :event, :start],
-    [:proto_rune, :bot, :event, :stop],
-    [:proto_rune, :bot, :event, :exception],
-    [:proto_rune, :bot, :event, :dispatch],
-    [:proto_rune, :bot, :poll, :start],
-    [:proto_rune, :bot, :poll, :stop],
-    [:proto_rune, :bot, :poll, :exception],
-    [:proto_rune, :bot, :rate_limited]
-  ]
+  @event_span [:proto_rune, :bot, :event]
+  @poll_span [:proto_rune, :bot, :poll]
+  @rate_limited [:proto_rune, :bot, :rate_limited]
+  @event_start @event_span ++ [:start]
+  @event_stop @event_span ++ [:stop]
+  @poll_start @poll_span ++ [:start]
+  @poll_stop @poll_span ++ [:stop]
 
   defmodule TestBot do
     @moduledoc false
     @behaviour ProtoRune.Bot
 
     @impl true
-    def get_identifier, do: "bot.test"
+    def init(_opts), do: {:ok, 0}
 
     @impl true
-    def get_password, do: "password"
-
-    @impl true
-    def handle_event(:boom, _payload), do: raise("boom")
-    def handle_event(_event, _payload), do: :ok
+    def handle_event({_event_type, _payload}, state), do: {:ok, state + 1}
   end
+
+  @session %ProtoRune.Atproto.Session{
+    access_jwt: "test-token",
+    refresh_jwt: "test-refresh",
+    did: "did:plc:test",
+    handle: "bot.test"
+  }
 
   setup do
     test_pid = self()
-    handler_id = "bot-telemetry-test-#{System.unique_integer([:positive])}"
+    handler_id = "bot-telemetry-#{System.unique_integer([:positive])}"
+
+    events = [
+      @event_start,
+      @event_stop,
+      @event_span ++ [:exception],
+      @poll_start,
+      @poll_stop,
+      @poll_span ++ [:exception],
+      @rate_limited
+    ]
 
     :telemetry.attach_many(
       handler_id,
-      @events,
+      events,
       fn event, measurements, metadata, _config ->
-        send(test_pid, {:telemetry_event, event, measurements, metadata})
+        send(test_pid, {:telemetry, event, measurements, metadata})
       end,
       nil
     )
@@ -48,104 +59,52 @@ defmodule ProtoRune.Bot.TelemetryTest do
     :ok
   end
 
-  describe "event processing" do
-    test "emits a dispatch count and start/stop around handle_event/2" do
-      assert {:noreply, _state} =
-               Server.handle_cast({:handle_event, :mention, %{uri: "at://did:plc:1234"}}, %{
-                 name: TestBot
-               })
+  test "consumer event handling emits the event span" do
+    consumer_name = String.to_atom("telemetry_consumer_#{System.unique_integer([:positive])}")
+    consumer = start_supervised!({Consumer, bot: TestBot, name: consumer_name})
 
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :event, :dispatch], %{count: 1},
-                      %{bot: TestBot, event: :mention}}
+    assert {:ok, 1} = Consumer.handle_event(consumer, {:mention, %{}})
 
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :event, :start], %{system_time: _},
-                      %{bot: TestBot, event: :mention}}
+    assert_receive {:telemetry, @event_start, %{system_time: _}, %{bot: TestBot, event: :mention}}
 
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :event, :stop], %{duration: duration},
-                      %{bot: TestBot, event: :mention}}
+    assert_receive {:telemetry, @event_stop, %{duration: duration}, %{bot: TestBot, event: :mention}}
 
-      assert is_integer(duration)
-    end
-
-    test "dispatch events carry the event type for distribution counts" do
-      Server.handle_cast({:handle_event, :like, %{}}, %{name: TestBot})
-      Server.handle_cast({:handle_event, :like, %{}}, %{name: TestBot})
-      Server.handle_cast({:handle_event, :follow, %{}}, %{name: TestBot})
-
-      events =
-        for _ <- 1..3 do
-          assert_receive {:telemetry_event, [:proto_rune, :bot, :event, :dispatch], %{count: 1}, %{event: event}}
-
-          event
-        end
-
-      assert Enum.frequencies(events) == %{like: 2, follow: 1}
-    end
-
-    test "emits an exception event when the handler raises" do
-      assert_raise RuntimeError, "boom", fn ->
-        Server.handle_cast({:handle_event, :boom, %{}}, %{name: TestBot})
-      end
-
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :event, :exception], %{duration: _duration}, metadata}
-
-      assert metadata.bot == TestBot
-      assert metadata.event == :boom
-      assert metadata.kind == :error
-      assert %RuntimeError{message: "boom"} = metadata.reason
-    end
+    assert is_integer(duration)
   end
 
-  describe "polling" do
-    test "emits poll start/stop around each polling cycle" do
-      start_poller([ok_notifications()])
+  test "polling emits a poll span" do
+    name = String.to_atom("telemetry_poller_#{System.unique_integer([:positive])}")
 
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :poll, :start], %{system_time: _}, %{poller: poller}}
-
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :poll, :stop], %{duration: duration}, %{poller: ^poller}}
-
-      assert is_integer(duration)
-    end
-
-    test "emits a rate_limited event when the API responds with 429" do
-      start_poller([rate_limited(%{"retry-after" => ["30"]})])
-
-      assert_receive {:telemetry_event, [:proto_rune, :bot, :rate_limited], %{count: 1}, metadata}
-
-      assert metadata.attempt == 1
-      assert metadata.retry_in == 30_000
-      assert is_atom(metadata.poller)
-    end
-  end
-
-  defp start_poller(responses) do
-    name = :"poller_#{System.unique_integer([:positive])}"
+    client =
+      Client.new(@session,
+        handler: fn _request, _opts -> success(%{"notifications" => []}) end
+      )
 
     start_supervised!(
-      {Poller,
-       [
-         name: name,
-         interval: 60,
-         process_from: NaiveDateTime.utc_now(),
-         session: %ProtoRune.Atproto.Session{
-           access_jwt: "test-token",
-           refresh_jwt: "test-refresh",
-           did: "did:plc:test",
-           handle: "bot.test"
-         },
-         server_pid: self(),
-         http: fake_http_from(responses)
-       ]}
+      {Poller, client: client, handler: self(), name: name, interval: 60, process_from: ~N[2024-01-01 00:00:00]}
     )
 
-    name
+    assert_receive {:telemetry, @poll_start, %{system_time: _}, %{poller: ^name}}
+    assert_receive {:telemetry, @poll_stop, %{duration: duration}, %{poller: ^name}}
+    assert is_integer(duration)
   end
 
-  defp ok_notifications do
-    {:ok, %{status: 200, headers: %{}, body: %{"notifications" => [], "cursor" => "cursor-1"}}}
+  test "rate limited polls emit the Retry-After backoff" do
+    name = String.to_atom("rate_limited_poller_#{System.unique_integer([:positive])}")
+
+    client =
+      Client.new(@session,
+        handler: fn _request, _opts ->
+          {:ok, %{status: 429, headers: %{"retry-after" => ["30"]}, body: %{}}}
+        end
+      )
+
+    start_supervised!(
+      {Poller, client: client, handler: self(), name: name, interval: 1, process_from: ~N[2024-01-01 00:00:00]}
+    )
+
+    assert_receive {:telemetry, @rate_limited, %{count: 1}, %{poller: ^name, retry_in: 30_000, attempt: 1}}
   end
 
-  defp rate_limited(headers) do
-    {:ok, %{status: 429, headers: headers, body: %{}}}
-  end
+  defp success(body), do: {:ok, %{status: 200, headers: %{}, body: body}}
 end

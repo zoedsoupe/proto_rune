@@ -1,10 +1,10 @@
-defmodule ProtoRune.Firehose.FrameTest do
+defmodule ProtoRune.Stream.FirehoseTest do
   use ExUnit.Case, async: true
 
   alias ProtoRune.CBOR
   alias ProtoRune.CID
-  alias ProtoRune.Firehose.Event
-  alias ProtoRune.Firehose.Frame
+  alias ProtoRune.Stream.Event
+  alias ProtoRune.Stream.Firehose
 
   @fixtures_dir Path.expand("../../fixtures/firehose", __DIR__)
 
@@ -31,11 +31,12 @@ defmodule ProtoRune.Firehose.FrameTest do
 
   describe "decode/1 commit events" do
     test "decodes a commit frame with a create op" do
-      assert {:ok, %Event{} = event} = Frame.decode(fixture("frame_00.bin"))
+      assert {:ok, %Event{} = event} = Firehose.decode(fixture("frame_00.bin"))
 
+      assert event.source == :firehose
       assert event.type == :commit
-      assert event.seq == 32_625_482_169
-      assert event.repo == "did:plc:4vdi2b4k2klzdke344ag2njy"
+      assert event.cursor == 32_625_482_169
+      assert event.did == "did:plc:4vdi2b4k2klzdke344ag2njy"
       assert event.time == "2026-08-10T19:20:49.113Z"
       assert is_binary(event.rev)
       assert %CID{} = event.commit
@@ -46,7 +47,7 @@ defmodule ProtoRune.Firehose.FrameTest do
     end
 
     test "resolves the record of a create op from the blocks" do
-      assert {:ok, %Event{} = event} = Frame.decode(fixture("frame_00.bin"))
+      assert {:ok, %Event{} = event} = Firehose.decode(fixture("frame_00.bin"))
 
       for %{cid: cid} when not is_nil(cid) <- event.ops do
         assert is_map_key(event.blocks, to_string(cid))
@@ -59,7 +60,7 @@ defmodule ProtoRune.Firehose.FrameTest do
     end
 
     test "decodes CID links inside records as CID structs" do
-      assert {:ok, %Event{} = event} = Frame.decode(fixture("frame_00.bin"))
+      assert {:ok, %Event{} = event} = Firehose.decode(fixture("frame_00.bin"))
 
       [%{cid: cid} | _] = event.ops
       record = event.blocks[to_string(cid)]
@@ -68,10 +69,10 @@ defmodule ProtoRune.Firehose.FrameTest do
     end
 
     test "decodes a commit frame with a delete op" do
-      assert {:ok, %Event{} = event} = Frame.decode(fixture("frame_delete.bin"))
+      assert {:ok, %Event{} = event} = Firehose.decode(fixture("frame_delete.bin"))
 
       assert event.type == :commit
-      assert event.repo == "did:plc:sp5liks5o7ra6j663zhv5rgi"
+      assert event.did == "did:plc:sp5liks5o7ra6j663zhv5rgi"
 
       assert [
                %{
@@ -105,11 +106,11 @@ defmodule ProtoRune.Firehose.FrameTest do
         "prev" => link(cid(5))
       }
 
-      assert {:ok, %Event{ops: [%{action: :create, prev: nil}]}} = Frame.decode(commit_frame([create]))
-      assert {:ok, %Event{ops: [%{action: :update, prev: update_prev}]}} = Frame.decode(commit_frame([update]))
+      assert {:ok, %Event{ops: [%{action: :create, prev: nil}]}} = Firehose.decode(commit_frame([create]))
+      assert {:ok, %Event{ops: [%{action: :update, prev: update_prev}]}} = Firehose.decode(commit_frame([update]))
       assert update_prev == cid(4)
 
-      assert {:ok, %Event{ops: [%{action: :delete, prev: delete_prev}]}} = Frame.decode(commit_frame([delete]))
+      assert {:ok, %Event{ops: [%{action: :delete, prev: delete_prev}]}} = Firehose.decode(commit_frame([delete]))
       assert delete_prev == cid(5)
     end
 
@@ -120,23 +121,24 @@ defmodule ProtoRune.Firehose.FrameTest do
       }
 
       assert {:ok, %Event{commit: commit, since: "3msmthujweu2f", prev_data: prev_data}} =
-               Frame.decode(commit_frame([], payload))
+               Firehose.decode(commit_frame([], payload))
 
       assert commit == cid(1)
       assert prev_data == cid(6)
 
       assert {:ok, %Event{prev_data: nil}} =
-               Frame.decode(commit_frame([], %{"since" => "3msmthujweu2f"}))
+               Firehose.decode(commit_frame([], %{"since" => "3msmthujweu2f"}))
     end
   end
 
   describe "decode/1 other events" do
     test "decodes an identity frame" do
-      assert {:ok, %Event{} = event} = Frame.decode(fixture("frame_identity.bin"))
+      assert {:ok, %Event{} = event} = Firehose.decode(fixture("frame_identity.bin"))
 
+      assert event.source == :firehose
       assert event.type == :identity
-      assert event.seq == 32_625_561_603
-      assert event.repo == "did:plc:hoyoz2vqz74upepwfqoxcooz"
+      assert event.cursor == 32_625_561_603
+      assert event.did == "did:plc:hoyoz2vqz74upepwfqoxcooz"
       assert event.time == "2026-08-10T19:24:04.480Z"
       assert event.ops == []
       assert event.blocks == %{}
@@ -150,7 +152,7 @@ defmodule ProtoRune.Firehose.FrameTest do
       data =
         <<0xA1, 0x62, "op", 0x20, 0xA2, 0x65, "error", 0x6C, "FutureCursor", 0x67, "message", 0x6E, "cursor too new">>
 
-      assert {:ok, %Event{type: :error, seq: nil} = event} = Frame.decode(data)
+      assert {:ok, %Event{type: :error, cursor: nil} = event} = Firehose.decode(data)
       assert event.payload["error"] == "FutureCursor"
       assert event.payload["message"] == "cursor too new"
     end
@@ -160,7 +162,7 @@ defmodule ProtoRune.Firehose.FrameTest do
       data =
         <<0xA2, 0x62, "op", 0x01, 0x61, "t", 0x65, "#info", 0xA1, 0x64, "name", 0x6E, "OutdatedCursor">>
 
-      assert {:ok, %Event{type: :info, seq: nil} = event} = Frame.decode(data)
+      assert {:ok, %Event{type: :info, cursor: nil} = event} = Firehose.decode(data)
       assert event.payload["name"] == "OutdatedCursor"
     end
 
@@ -169,38 +171,46 @@ defmodule ProtoRune.Firehose.FrameTest do
       data =
         <<0xA2, 0x62, "op", 0x01, 0x61, "t", 0x6D, "#somethingnew", 0xA1, 0x63, "seq", 0x05>>
 
-      assert {:ok, %Event{type: :unknown, seq: 5}} = Frame.decode(data)
+      assert {:ok, %Event{type: :unknown, cursor: 5}} = Firehose.decode(data)
     end
+  end
+
+  test "builds subscribe URLs with and without a cursor" do
+    assert Firehose.subscribe_url("wss://relay.example.com/", nil) ==
+             "wss://relay.example.com/xrpc/com.atproto.sync.subscribeRepos"
+
+    assert Firehose.subscribe_url("wss://relay.example.com", 12) ==
+             "wss://relay.example.com/xrpc/com.atproto.sync.subscribeRepos?cursor=12"
   end
 
   describe "decode/1 errors" do
     test "returns an error on non-CBOR input" do
-      assert {:error, _reason} = Frame.decode("not cbor at all, way too long to decode")
+      assert {:error, _reason} = Firehose.decode("not cbor at all, way too long to decode")
     end
 
     test "returns an error on non-map headers" do
       # [1, 2, 3] followed by %{"op" => 1}
       data = <<0x83, 0x01, 0x02, 0x03, 0xA1, 0x62, "op", 0x01>>
-      assert {:error, :invalid_frame} = Frame.decode(data)
+      assert {:error, :invalid_frame} = Firehose.decode(data)
     end
 
     test "returns an error on headers without an op" do
       # %{"t" => "#commit"} followed by %{}
       data = <<0xA1, 0x61, "t", 0x67, "#commit", 0xA0>>
-      assert {:error, :invalid_frame_header} = Frame.decode(data)
+      assert {:error, :invalid_frame_header} = Firehose.decode(data)
     end
 
     test "returns an error for invalid operation and commit metadata links" do
       invalid_op = %{"action" => "update", "path" => "app.example.record/key", "cid" => nil, "prev" => "not a link"}
-      assert {:error, :invalid_cid_link} = Frame.decode(commit_frame([invalid_op]))
+      assert {:error, :invalid_cid_link} = Firehose.decode(commit_frame([invalid_op]))
 
       assert {:error, :invalid_cid_link} =
-               Frame.decode(commit_frame([], %{"commit" => "not a link"}))
+               Firehose.decode(commit_frame([], %{"commit" => "not a link"}))
 
-      assert {:error, :invalid_cid_link} = Frame.decode(commit_frame([], %{"commit" => nil}))
+      assert {:error, :invalid_cid_link} = Firehose.decode(commit_frame([], %{"commit" => nil}))
 
       assert {:error, :invalid_cid_link} =
-               Frame.decode(commit_frame([], %{"prevData" => "not a link"}))
+               Firehose.decode(commit_frame([], %{"prevData" => "not a link"}))
     end
   end
 end

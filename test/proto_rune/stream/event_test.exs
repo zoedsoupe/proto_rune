@@ -1,7 +1,7 @@
-defmodule ProtoRune.Firehose.EventTest do
+defmodule ProtoRune.Stream.EventTest do
   use ExUnit.Case, async: true
 
-  alias ProtoRune.Firehose.Event
+  alias ProtoRune.Stream.Event
 
   doctest Event
 
