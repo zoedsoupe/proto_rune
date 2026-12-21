@@ -222,6 +222,14 @@ Report issues at [github.com/zoedsoupe/proto_rune/issues](https://github.com/zoe
 
 <!-- MDOC !-->
 
+## Sponsors
+
+<p align="center">
+  <a href="https://github.com/sponsors/zoedsoupe">
+    <img src="https://raw.githubusercontent.com/zoedsoupe/zoedsoupe/master/sponsorkit/sponsors.svg" alt="Sponsors" />
+  </a>
+</p>
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

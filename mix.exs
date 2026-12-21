@@ -54,7 +54,8 @@ defmodule ProtoRune.MixProject do
       contributors: ["zoedsoupe"],
       links: %{
         "GitHub" => @source_url,
-        "Docs" => "https://hexdocs.pm/proto_rune"
+        "Docs" => "https://hexdocs.pm/proto_rune",
+        "Sponsor" => "https://github.com/sponsors/zoedsoupe"
       },
       files: ~w[lib guides mix.exs README.md LICENSE]
     }
