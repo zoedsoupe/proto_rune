@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.1](https://github.com/zoedsoupe/proto_rune/compare/v2.0.0...v2.0.1) (2026-12-26)
+
+
+### Documentation
+
+* **sponsors:** add GitHub Sponsors section and perks ([9e03297](https://github.com/zoedsoupe/proto_rune/commit/9e03297fcf3255316120151d23e03c7c6cde58ad))
+
+
+### Miscellaneous Chores
+
+* update contact email ([1bcf593](https://github.com/zoedsoupe/proto_rune/commit/1bcf593f5b65bcce801ddf687e40a82d836e15d1))
+
 ## [2.0.0](https://github.com/zoedsoupe/proto_rune/compare/v1.1.0...v2.0.0) (2026-11-29)
 
 
