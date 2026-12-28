@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.1.0](https://github.com/zoedsoupe/proto_rune/compare/v2.0.0...v2.1.0) (2026-12-28)
+
+
+### Features
+
+* **http:** add pinned Mint adapter ([336534d](https://github.com/zoedsoupe/proto_rune/commit/336534dc1f6b8a2cf7149399c6b32f9fd08cfc2f))
+* **identity:** propagate HTTP resolution options ([e1ac2ab](https://github.com/zoedsoupe/proto_rune/commit/e1ac2ab93f78ff47a8b3be02d2ec73de2c5200aa))
+
+
+### Bug Fixes
+
+* **http:** validate dual-stack SSRF addresses ([8b879a6](https://github.com/zoedsoupe/proto_rune/commit/8b879a6fb8bfef2e0682c4a4537b79bdadd52749))
+
+
+### Documentation
+
+* **sponsors:** add GitHub Sponsors section and perks ([9e03297](https://github.com/zoedsoupe/proto_rune/commit/9e03297fcf3255316120151d23e03c7c6cde58ad))
+
+
+### Miscellaneous Chores
+
+* satisfy formatter ([1bf8388](https://github.com/zoedsoupe/proto_rune/commit/1bf83880d1811cbbbd88e0241747c7c88733fc83))
+* update contact email ([1bcf593](https://github.com/zoedsoupe/proto_rune/commit/1bcf593f5b65bcce801ddf687e40a82d836e15d1))
+
 ## [2.0.0](https://github.com/zoedsoupe/proto_rune/compare/v1.1.0...v2.0.0) (2026-11-29)
 
 
