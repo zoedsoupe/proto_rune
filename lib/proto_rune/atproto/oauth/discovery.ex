@@ -44,16 +44,20 @@ defmodule ProtoRune.Atproto.OAuth.Discovery do
   @doc """
   Resolves an account handle or DID to its DID and optional handle.
 
-  Returns `{:ok, did, handle_or_nil}` or an error.
+  Returns `{:ok, did, handle_or_nil}` or an error. `opts` is forwarded to
+  direct handle resolution unchanged.
   """
   @spec resolve_account(String.t()) :: {:ok, String.t(), String.t() | nil} | error()
-  def resolve_account(identifier) when is_binary(identifier) do
+  @spec resolve_account(String.t(), keyword()) :: {:ok, String.t(), String.t() | nil} | error()
+  def resolve_account(identifier, opts \\ [])
+
+  def resolve_account(identifier, opts) when is_binary(identifier) and is_list(opts) do
     cond do
       Identity.valid_did?(identifier) ->
         {:ok, identifier, nil}
 
       Identity.valid_handle?(identifier) ->
-        case Identity.resolve_handle(identifier) do
+        case Identity.resolve_handle(identifier, opts) do
           {:ok, did} -> {:ok, did, identifier}
           {:error, reason} -> {:error, reason}
         end

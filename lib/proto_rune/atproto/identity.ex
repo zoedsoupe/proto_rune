@@ -131,20 +131,32 @@ defmodule ProtoRune.Atproto.Identity do
       String.match?(segment, ~r/^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]$/)
   end
 
-  def resolve_handle(handle) when is_handle(handle) do
-    if valid_handle?(handle) do
-      with {:error, _} <- Cache.get_did(handle),
-           {:error, _} <- HandleResolver.resolve_dns(handle, timeout: @dns_timeout),
-           {:ok, did} <- HandleResolver.resolve_https(handle, timeout: @http_timeout) do
-        Cache.put_did(handle, did)
-        {:ok, did}
-      end
-    else
-      {:error, :invalid_format}
-    end
-  end
+  @doc """
+  Resolves a handle to a DID using DNS then HTTPS discovery.
+
+  Accepts the same resolution options as the underlying resolvers:
+
+  - `:dns_lookup` - a `fn name, inet_opts -> records end` used for the TXT
+    lookup, defaulting to `:inet_res.lookup/4`
+  - `:http` - options forwarded to the guarded HTTPS fetch
+  - `:timeout` and `:retry_count` - resolution timeouts and retries
+  """
+  @spec resolve_handle(String.t()) :: {:ok, String.t()} | {:error, term()}
+  @spec resolve_handle(String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
+  def resolve_handle(handle) when is_handle(handle), do: do_resolve_handle(handle, [])
 
   def resolve_handle(_), do: {:error, :invalid_format}
+
+  def resolve_handle(handle, opts) when is_handle(handle) and is_list(opts) do
+    do_resolve_handle(handle, opts)
+  end
+
+  def resolve_handle(pds_url, handle)
+      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and is_handle(handle) do
+    resolve_handle(pds_url, handle, [])
+  end
+
+  def resolve_handle(_, _), do: {:error, :invalid_format}
 
   @doc """
   Resolves a handle to a DID via the `com.atproto.identity.resolveHandle`
@@ -161,8 +173,6 @@ defmodule ProtoRune.Atproto.Identity do
   https://docs.bsky.app/docs/api/com-atproto-identity-resolve-handle
   """
   @spec resolve_handle(service_url(), String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
-  def resolve_handle(pds_url, handle, opts \\ [])
-
   def resolve_handle(pds_url, handle, opts)
       when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and is_handle(handle) do
     if valid_handle?(handle) do
@@ -184,6 +194,20 @@ defmodule ProtoRune.Atproto.Identity do
 
   def resolve_handle(_, _, _), do: {:error, :invalid_format}
 
+  defp do_resolve_handle(handle, opts) do
+    if valid_handle?(handle) do
+      with {:error, _} <- Cache.get_did(handle),
+           {:error, _} <- HandleResolver.resolve_dns(handle, Keyword.merge([timeout: @dns_timeout], opts)),
+           {:ok, did} <-
+             HandleResolver.resolve_https(handle, Keyword.merge([timeout: @http_timeout], opts)) do
+        Cache.put_did(handle, did)
+        {:ok, did}
+      end
+    else
+      {:error, :invalid_format}
+    end
+  end
+
   defp resolve_handle_target(nil), do: "https://bsky.social/xrpc"
   defp resolve_handle_target(%Client{} = client), do: client
   defp resolve_handle_target(url) when is_binary(url), do: Session.normalize_service_url(url)
@@ -204,15 +228,27 @@ defmodule ProtoRune.Atproto.Identity do
 
   def resolve_did(_, _), do: {:error, :invalid_format}
 
-  def validate_identity(handle) when is_handle(handle) do
-    with {:ok, did} <- resolve_handle(handle),
-         {:ok, doc} <- resolve_did(did),
+  @doc """
+  Validates that a handle resolves to a DID whose document binds it.
+
+  `opts` is forwarded unchanged to both direct handle resolution and DID
+  document resolution.
+  """
+  @spec validate_identity(String.t()) :: {:ok, map()} | {:error, term()}
+  @spec validate_identity(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def validate_identity(handle) when is_handle(handle), do: validate_identity(handle, [])
+
+  def validate_identity(_), do: {:error, :invalid_format}
+
+  def validate_identity(handle, opts) when is_handle(handle) and is_list(opts) do
+    with {:ok, did} <- resolve_handle(handle, opts),
+         {:ok, doc} <- resolve_did(did, opts),
          :ok <- verify_handle_binding(doc, handle) do
       {:ok, doc}
     end
   end
 
-  def validate_identity(_), do: {:error, :invalid_format}
+  def validate_identity(_, _), do: {:error, :invalid_format}
 
   def verify_signature(did, message, signature) when is_binary(did) and is_binary(message) and is_binary(signature) do
     with {:ok, doc} <- resolve_did(did),

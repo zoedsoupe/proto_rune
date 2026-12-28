@@ -35,7 +35,9 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
 
   @type resolution_opts :: [
           timeout: pos_integer(),
-          retry_count: non_neg_integer()
+          retry_count: non_neg_integer(),
+          http: keyword(),
+          dns_lookup: (charlist(), keyword() -> list())
         ]
 
   @type error_reason ::
@@ -57,8 +59,9 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
     dns_name = "_atproto.#{handle}"
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     retries = Keyword.get(opts, :retry_count, @default_retries)
+    lookup = Keyword.get(opts, :dns_lookup, &default_dns_lookup/2)
 
-    do_resolve_dns(dns_name, timeout, retries)
+    do_resolve_dns(dns_name, timeout, retries, lookup)
   end
 
   @doc """
@@ -77,13 +80,13 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
 
   # Private Functions
 
-  defp do_resolve_dns(dns_name, timeout, retries) do
-    records = :inet_res.lookup(to_charlist(dns_name), :in, :txt, timeout: timeout)
+  defp do_resolve_dns(dns_name, timeout, retries, lookup) do
+    records = lookup.(to_charlist(dns_name), timeout: timeout)
 
     case records do
       [] when retries > 0 ->
         Logger.warning("DNS resolution failed for #{dns_name}, retrying...")
-        do_resolve_dns(dns_name, timeout, retries - 1)
+        do_resolve_dns(dns_name, timeout, retries - 1, lookup)
 
       [] ->
         {:error, :not_found}
@@ -94,6 +97,10 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
         |> find_did_record()
         |> handle_did_record()
     end
+  end
+
+  defp default_dns_lookup(name, inet_opts) do
+    :inet_res.lookup(name, :in, :txt, inet_opts)
   end
 
   defp do_resolve_https(url, timeout, retries, http_opts) do

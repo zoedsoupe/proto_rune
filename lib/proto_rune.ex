@@ -117,13 +117,27 @@ defmodule ProtoRune do
   Results are cached for 1 hour when `ProtoRune.Atproto.Identity.Cache`
   is included in the host application's supervision tree.
 
+  Resolution options are forwarded to DNS and HTTPS discovery:
+
+  - `:dns_lookup` - `fn name, inet_opts -> records end`, defaulting to
+    `:inet_res.lookup/4`
+  - `:http` - options forwarded to the guarded HTTPS fetch
+  - `:timeout` and `:retry_count` - resolution timeouts and retries
+
   ## Examples
 
       {:ok, did} = ProtoRune.resolve_handle("alice.bsky.social")
       # => {:ok, "did:plc:abc123xyz"}
+
+      {:ok, did} =
+        ProtoRune.resolve_handle("alice.bsky.social",
+          http: [refuse_private_addresses: true]
+        )
   """
   @spec resolve_handle(handle()) :: {:ok, did()} | error()
+  @spec resolve_handle(handle(), keyword()) :: {:ok, did()} | error()
   defdelegate resolve_handle(handle), to: Identity
+  defdelegate resolve_handle(handle, opts), to: Identity
 
   @doc """
   Resolves a DID to its DID document.
@@ -141,12 +155,22 @@ defmodule ProtoRune do
   @doc """
   Validates that a handle correctly maps to its DID.
 
+  `opts` is forwarded to both direct handle resolution and DID document
+  resolution.
+
   ## Examples
 
       {:ok, doc} = ProtoRune.validate_identity("alice.bsky.social")
+
+      {:ok, doc} =
+        ProtoRune.validate_identity("alice.bsky.social",
+          http: [refuse_private_addresses: true]
+        )
   """
   @spec validate_identity(handle()) :: {:ok, map()} | error()
+  @spec validate_identity(handle(), keyword()) :: {:ok, map()} | error()
   defdelegate validate_identity(handle), to: Identity
+  defdelegate validate_identity(handle, opts), to: Identity
 
   @doc """
   Posts a text message to Bluesky.
