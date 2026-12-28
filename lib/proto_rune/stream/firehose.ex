@@ -159,8 +159,11 @@ defmodule ProtoRune.Stream.Firehose do
 
   defp decode_block({cid, block}, {:ok, acc}) do
     case CBOR.decode(block) do
-      {:ok, record, _rest} -> {:cont, {:ok, Map.put(acc, CID.to_string(cid), resolve_links(record))}}
-      {:error, reason} -> {:halt, {:error, reason}}
+      {:ok, record, _rest} ->
+        {:cont, {:ok, Map.put(acc, CID.to_string(cid), resolve_links(record))}}
+
+      {:error, reason} ->
+        {:halt, {:error, reason}}
     end
   end
 

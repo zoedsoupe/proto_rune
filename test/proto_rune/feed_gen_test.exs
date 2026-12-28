@@ -27,7 +27,9 @@ defmodule ProtoRune.Bsky.FeedGenTest do
 
   describe "describe/2" do
     test "advertises the service did and feed uris" do
-      assert FeedGen.describe("did:web:feeds.example.com", ["at://did:plc:a/app.bsky.feed.generator/elixir"]) ==
+      assert FeedGen.describe("did:web:feeds.example.com", [
+               "at://did:plc:a/app.bsky.feed.generator/elixir"
+             ]) ==
                %{
                  did: "did:web:feeds.example.com",
                  feeds: [%{uri: "at://did:plc:a/app.bsky.feed.generator/elixir"}]

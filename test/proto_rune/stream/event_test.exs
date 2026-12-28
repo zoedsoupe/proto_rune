@@ -7,7 +7,11 @@ defmodule ProtoRune.Stream.EventTest do
 
   describe "collection?/2" do
     test "matches the exact collection" do
-      event = %Event{type: :commit, ops: [%{action: :create, path: "app.bsky.feed.post/abc", cid: nil}]}
+      event = %Event{
+        type: :commit,
+        ops: [%{action: :create, path: "app.bsky.feed.post/abc", cid: nil}]
+      }
+
       assert Event.collection?(event, "app.bsky.feed.post")
     end
 
@@ -25,7 +29,11 @@ defmodule ProtoRune.Stream.EventTest do
     end
 
     test "does not match a different namespace sharing a prefix" do
-      event = %Event{type: :commit, ops: [%{action: :create, path: "app.bsky.feedback.x/abc", cid: nil}]}
+      event = %Event{
+        type: :commit,
+        ops: [%{action: :create, path: "app.bsky.feedback.x/abc", cid: nil}]
+      }
+
       refute Event.collection?(event, "app.bsky.feed")
     end
 

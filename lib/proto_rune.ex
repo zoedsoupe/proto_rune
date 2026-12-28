@@ -61,7 +61,8 @@ defmodule ProtoRune do
       )
   """
   @spec login(user_identifier(), user_password(), keyword()) :: {:ok, session()} | error()
-  def login(identifier, password, opts \\ []) when is_binary(identifier) and is_binary(password) do
+  def login(identifier, password, opts \\ [])
+      when is_binary(identifier) and is_binary(password) do
     base_url =
       AtprotoSession.normalize_service_url(
         Keyword.get(opts, :service_url) || Keyword.get(opts, :service, "https://bsky.social")

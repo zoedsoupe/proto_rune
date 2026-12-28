@@ -53,7 +53,9 @@ defmodule ProtoRune.MSTInversionTest do
 
   describe "verify_inversion/4" do
     test "restores the prior CID for an update" do
-      {:ok, old_value} = CID.from_string("bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454")
+      {:ok, old_value} =
+        CID.from_string("bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454")
+
       new_value = cid("new record")
       path = "com.example.post/update"
       {:ok, previous_root, blocks} = build_tree([path], old_value)
@@ -190,7 +192,10 @@ defmodule ProtoRune.MSTInversionTest do
       assert key_height(created_key) == 2
 
       {:ok, previous_root, blocks} = build_tree([previous_key], value)
-      {:ok, new_root, complete_blocks} = Inversion.put_record(blocks, previous_root, created_key, value)
+
+      {:ok, new_root, complete_blocks} =
+        Inversion.put_record(blocks, previous_root, created_key, value)
+
       op = %{action: :create, path: created_key, cid: value}
 
       assert :ok = MST.verify_inversion(complete_blocks, new_root, previous_root, [op])
@@ -290,7 +295,9 @@ defmodule ProtoRune.MSTInversionTest do
         end)
 
       value = cid("record")
-      {child, child_block} = hashed_node(%{"l" => nil, "e" => [encoded_entry(child_key, value, 0)]})
+
+      {child, child_block} =
+        hashed_node(%{"l" => nil, "e" => [encoded_entry(child_key, value, 0)]})
 
       parent_node = %{
         "l" => link(child),

@@ -68,7 +68,8 @@ defmodule ProtoRune.Atproto.Sync do
   @spec get_blob(service_url(), String.t(), String.t(), keyword()) ::
           {:ok, %{content_type: String.t() | nil, body: binary()}} | {:error, term()}
   def get_blob(pds_url, did, cid, opts \\ [])
-      when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) and is_binary(cid) do
+      when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) and
+             is_binary(cid) do
     XRPC.get(pds_url, "com.atproto.sync.getBlob",
       params: %{did: did, cid: cid},
       response: :binary,
@@ -87,7 +88,8 @@ defmodule ProtoRune.Atproto.Sync do
   """
   @spec get_repo(service_url(), String.t(), keyword()) ::
           {:ok, %{content_type: String.t() | nil, body: binary()}} | {:error, term()}
-  def get_repo(pds_url, did, opts \\ []) when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) do
+  def get_repo(pds_url, did, opts \\ [])
+      when (is_binary(pds_url) or is_struct(pds_url, Client)) and is_binary(did) do
     XRPC.get(pds_url, "com.atproto.sync.getRepo",
       params: %{did: did},
       response: :binary,
@@ -151,7 +153,8 @@ defmodule ProtoRune.Atproto.Sync do
           | {:error, atom() | tuple()}
   def verify_checkout(car, opts \\ [])
 
-  def verify_checkout({:ok, %{body: body}}, opts) when is_binary(body), do: verify_checkout(body, opts)
+  def verify_checkout({:ok, %{body: body}}, opts) when is_binary(body),
+    do: verify_checkout(body, opts)
 
   def verify_checkout(data, opts) when is_binary(data) do
     with {:ok, car} <- CAR.read(data),

@@ -97,7 +97,11 @@ defmodule ProtoRune.BskyTest do
           })
         end)
 
-      assert {:ok, %{"posts" => [%{"uri" => "at://did:plc:x/app.bsky.feed.post/1"}], "cursor" => "next-page"}} =
+      assert {:ok,
+              %{
+                "posts" => [%{"uri" => "at://did:plc:x/app.bsky.feed.post/1"}],
+                "cursor" => "next-page"
+              }} =
                Bsky.search_posts(@session, "elixir lang", http: http)
 
       assert_received {:request, url, opts}
@@ -115,7 +119,12 @@ defmodule ProtoRune.BskyTest do
         end)
 
       assert {:ok, %{"posts" => []}} =
-               Bsky.search_posts(@session, "elixir", sort: :latest, author: "alice.bsky.social", limit: 10, http: http)
+               Bsky.search_posts(@session, "elixir",
+                 sort: :latest,
+                 author: "alice.bsky.social",
+                 limit: 10,
+                 http: http
+               )
 
       assert_received {:request, url}
       assert url =~ "sort=latest"
@@ -133,7 +142,8 @@ defmodule ProtoRune.BskyTest do
            }}
         end)
 
-      assert {:error, %Error{reason: :bad_query_string}} = Bsky.search_posts(@session, "nope", http: http)
+      assert {:error, %Error{reason: :bad_query_string}} =
+               Bsky.search_posts(@session, "nope", http: http)
     end
   end
 
@@ -165,7 +175,8 @@ defmodule ProtoRune.BskyTest do
           ok(%{"actors" => []})
         end)
 
-      assert {:ok, %{"actors" => []}} = Bsky.search_actors(@session, "alice", limit: 5, cursor: "abc", http: http)
+      assert {:ok, %{"actors" => []}} =
+               Bsky.search_actors(@session, "alice", limit: 5, cursor: "abc", http: http)
 
       assert_received {:request, url}
       assert url =~ "limit=5"
@@ -195,7 +206,8 @@ defmodule ProtoRune.BskyTest do
             ok(%{"uri" => "at://did:plc:test/app.bsky.actor.profile/self", "cid" => "cid2"})
         end)
 
-      assert {:ok, %{"cid" => "cid2"}} = Bsky.update_profile(@session, display_name: "New Name", http: http)
+      assert {:ok, %{"cid" => "cid2"}} =
+               Bsky.update_profile(@session, display_name: "New Name", http: http)
 
       assert_received {:request, :get, get_url}
       assert get_url =~ "com.atproto.repo.getRecord"
@@ -271,7 +283,8 @@ defmodule ProtoRune.BskyTest do
             ok(%{"uri" => "at://did:plc:test/app.bsky.actor.profile/self", "cid" => "cid1"})
         end)
 
-      assert {:ok, %{"cid" => "cid1"}} = Bsky.update_profile(@session, description: "hello", http: http)
+      assert {:ok, %{"cid" => "cid1"}} =
+               Bsky.update_profile(@session, description: "hello", http: http)
 
       assert_received {:request, :post, _url, opts}
       assert opts[:json]["record"]["$type"] == "app.bsky.actor.profile"

@@ -44,13 +44,20 @@ defmodule ProtoRune.SessionTest do
       oauth_session = oauth_session()
 
       assert ProtoRune.Session.service_url(app_session) == "https://pds.test/xrpc"
-      assert ProtoRune.Session.service_url(app_session) == ProtoRune.Session.service_url(oauth_session)
+
+      assert ProtoRune.Session.service_url(app_session) ==
+               ProtoRune.Session.service_url(oauth_session)
+
       assert ProtoRune.Session.service_url(%Session{service_url: nil}) == nil
     end
 
     test "authorization_headers/3 emits the Bearer access JWT and keeps the session" do
       assert {:ok, headers, @app_session} =
-               ProtoRune.Session.authorization_headers(@app_session, "GET", "https://pds.test/xrpc/x.y")
+               ProtoRune.Session.authorization_headers(
+                 @app_session,
+                 "GET",
+                 "https://pds.test/xrpc/x.y"
+               )
 
       assert headers == %{"authorization" => "Bearer token123"}
     end
@@ -65,7 +72,8 @@ defmodule ProtoRune.SessionTest do
       session = oauth_session()
       url = "https://pds.test/xrpc/app.bsky.actor.getProfile"
 
-      assert {:ok, headers, ^session} = ProtoRune.Session.authorization_headers(session, "GET", url)
+      assert {:ok, headers, ^session} =
+               ProtoRune.Session.authorization_headers(session, "GET", url)
 
       assert headers["authorization"] == "DPoP at-1"
       assert_valid_proof(headers["dpop"], session, "GET", url)
@@ -75,7 +83,8 @@ defmodule ProtoRune.SessionTest do
       session = oauth_session(dpop_nonce: "nonce-1")
       url = "https://pds.test/xrpc/app.bsky.actor.getProfile"
 
-      assert {:ok, headers, _session} = ProtoRune.Session.authorization_headers(session, "GET", url)
+      assert {:ok, headers, _session} =
+               ProtoRune.Session.authorization_headers(session, "GET", url)
 
       claims = headers["dpop"] |> String.split(".") |> Enum.at(1) |> decode_segment()
       assert claims["nonce"] == "nonce-1"
@@ -130,7 +139,10 @@ defmodule ProtoRune.SessionTest do
       assert {:ok, %{"handle" => "alice.test"}} = XRPC.get(client, "app.bsky.actor.getProfile")
       assert_received {:request, :get, "https://pds.test/xrpc/app.bsky.actor.getProfile"}
       assert_received {:request, :post, "https://auth.test/oauth/token"}
-      assert_received {:session_updated, %OAuthSession{access_token: "at-2", client_id: client_id}}
+
+      assert_received {:session_updated,
+                       %OAuthSession{access_token: "at-2", client_id: client_id}}
+
       assert client_id == session.client_id
       assert_received {:request, :get, "https://pds.test/xrpc/app.bsky.actor.getProfile"}
       assert Agent.get(calls, & &1) == 2
@@ -207,7 +219,9 @@ defmodule ProtoRune.SessionTest do
       first_claims = first_headers["dpop"] |> String.split(".") |> Enum.at(1) |> decode_segment()
       refute Map.has_key?(first_claims, "nonce")
 
-      second_claims = second_headers["dpop"] |> String.split(".") |> Enum.at(1) |> decode_segment()
+      second_claims =
+        second_headers["dpop"] |> String.split(".") |> Enum.at(1) |> decode_segment()
+
       assert second_claims["nonce"] == "nonce-r1"
 
       assert_valid_proof(
@@ -236,7 +250,10 @@ defmodule ProtoRune.SessionTest do
 
     assert claims["htm"] == expected_method
     assert claims["htu"] == expected_url
-    assert claims["ath"] == Base.url_encode64(:crypto.hash(:sha256, session.access_token), padding: false)
+
+    assert claims["ath"] ==
+             Base.url_encode64(:crypto.hash(:sha256, session.access_token), padding: false)
+
     assert is_binary(claims["jti"])
     assert is_integer(claims["iat"])
 

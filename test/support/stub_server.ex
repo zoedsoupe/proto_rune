@@ -31,7 +31,13 @@ defmodule ProtoRune.StubServer do
   """
   def open do
     {:ok, listen} =
-      :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+      :gen_tcp.listen(0, [
+        :binary,
+        packet: :raw,
+        active: false,
+        reuseaddr: true,
+        ip: {127, 0, 0, 1}
+      ])
 
     {:ok, port} = :inet.port(listen)
     routes = :ets.new(:stub_routes, [:set, :public])
@@ -41,7 +47,8 @@ defmodule ProtoRune.StubServer do
       if Process.alive?(pid), do: Process.exit(pid, :kill)
     end)
 
-    {:ok, %{port: port, url: "http://localhost:#{port}", pid: pid, listener: listen, routes: routes}}
+    {:ok,
+     %{port: port, url: "http://localhost:#{port}", pid: pid, listener: listen, routes: routes}}
   end
 
   @doc "Registers a route served on every request."
@@ -84,7 +91,14 @@ defmodule ProtoRune.StubServer do
     {head, buffer} = recv_head(sock, "")
     %{headers: headers, method: method, path: path, query: query} = parse_head(head)
     body = read_body(sock, buffer, content_length(headers))
-    dispatch(sock, routes, %{method: method, path: path, query: query, headers: headers, body: body})
+
+    dispatch(sock, routes, %{
+      method: method,
+      path: path,
+      query: query,
+      headers: headers,
+      body: body
+    })
   end
 
   defp recv_head(sock, buffer) do
@@ -177,8 +191,12 @@ defmodule ProtoRune.StubServer do
   end
 
   defp respond(sock, status, headers, body) do
-    headers = [{"content-length", Integer.to_string(byte_size(body))}, {"connection", "close"} | headers]
-    head = Enum.map_join(headers, "", fn {name, value} -> "#{name}: #{value}\r\n" end)
+    headers = [
+      {"content-length", Integer.to_string(byte_size(body))},
+      {"connection", "close"} | headers
+    ]
+
+    head = Enum.map_join(headers, fn {name, value} -> "#{name}: #{value}\r\n" end)
     :gen_tcp.send(sock, ["HTTP/1.1 #{status} #{reason(status)}\r\n", head, "\r\n", body])
   end
 

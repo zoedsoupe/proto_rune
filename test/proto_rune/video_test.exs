@@ -33,7 +33,14 @@ defmodule ProtoRune.Bsky.VideoTest do
 
   describe "upload_video/4" do
     test "posts the raw mp4 to the video service", %{http: http} do
-      assert {:ok, %{"jobStatus" => %{"jobId" => "job1", "did" => "did:plc:test", "state" => "JOB_STATE_ENQUEUED"}}} =
+      assert {:ok,
+              %{
+                "jobStatus" => %{
+                  "jobId" => "job1",
+                  "did" => "did:plc:test",
+                  "state" => "JOB_STATE_ENQUEUED"
+                }
+              }} =
                Video.upload_video(@session, "mp4 bytes", "video/mp4", http: http)
 
       assert_received {:request, :post, url, opts}

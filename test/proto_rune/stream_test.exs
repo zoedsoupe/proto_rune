@@ -92,9 +92,15 @@ defmodule ProtoRune.StreamTest do
   test "returns invalid_options errors for missing and invalid options without raising" do
     assert {:error, {:invalid_options, _}} = Stream.start_link([])
     assert {:error, {:invalid_options, _}} = Stream.start_link(protocol: :firehose)
-    assert {:error, {:invalid_options, _}} = Stream.start_link(protocol: :invalid, handler: self())
-    assert {:error, {:invalid_options, _}} = Stream.start_link(protocol: :firehose, handler: self(), cursor: -1)
-    assert {:error, {:invalid_options, _}} = Stream.start_link(protocol: :jetstream, handler: "bad")
+
+    assert {:error, {:invalid_options, _}} =
+             Stream.start_link(protocol: :invalid, handler: self())
+
+    assert {:error, {:invalid_options, _}} =
+             Stream.start_link(protocol: :firehose, handler: self(), cursor: -1)
+
+    assert {:error, {:invalid_options, _}} =
+             Stream.start_link(protocol: :jetstream, handler: "bad")
   end
 
   test "supports map options and uses name as the child spec id" do
@@ -151,13 +157,21 @@ defmodule ProtoRune.StreamTest do
 
     assert_receive {:connected, _url}
     send(pid, firehose_frame("frame_identity.bin"))
-    assert_receive {:function_event, %Event{source: :firehose, type: :identity, did: "did:plc:hoyoz2vqz74upepwfqoxcooz"}}
+
+    assert_receive {:function_event,
+                    %Event{
+                      source: :firehose,
+                      type: :identity,
+                      did: "did:plc:hoyoz2vqz74upepwfqoxcooz"
+                    }}
 
     Process.register(self(), :stream_mfa_consumer)
     {:ok, mfa_pid} = start_stream(handler: {MFAHandler, :deliver})
     assert_receive {:connected, _url}
     send(mfa_pid, firehose_frame("frame_delete.bin"))
-    assert_receive {:mfa_event, %Event{source: :firehose, type: :commit, ops: [%{action: :delete}]}}
+
+    assert_receive {:mfa_event,
+                    %Event{source: :firehose, type: :commit, ops: [%{action: :delete}]}}
   end
 
   test "connects to Jetstream with filters and delivers a unified event" do
@@ -198,7 +212,13 @@ defmodule ProtoRune.StreamTest do
 
   test "tracks Jetstream cursors through on_cursor" do
     test_pid = self()
-    {:ok, pid} = start_stream(protocol: :jetstream, on_cursor: fn cursor -> send(test_pid, {:cursor_seen, cursor}) end)
+
+    {:ok, pid} =
+      start_stream(
+        protocol: :jetstream,
+        on_cursor: fn cursor -> send(test_pid, {:cursor_seen, cursor}) end
+      )
+
     assert_receive {:connected, _url}
     send(pid, {:fake_text, @identity})
 

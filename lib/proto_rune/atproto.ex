@@ -12,7 +12,8 @@ defmodule ProtoRune.Atproto do
       iex> ProtoRune.Atproto.parse_at_uri("https://example.com")
       {:error, :invalid_at_uri}
   """
-  @spec parse_at_uri(String.t()) :: {:ok, {String.t(), String.t(), String.t()}} | {:error, :invalid_at_uri}
+  @spec parse_at_uri(String.t()) ::
+          {:ok, {String.t(), String.t(), String.t()}} | {:error, :invalid_at_uri}
   def parse_at_uri("at://" <> rest) do
     case String.split(rest, "/", parts: 3) do
       [repo, collection, rkey] -> {:ok, {repo, collection, rkey}}

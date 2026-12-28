@@ -229,7 +229,8 @@ defmodule ProtoRune.MST do
   """
   @spec verify_inversion(blocks(), CID.t(), CID.t() | nil, [op()]) ::
           :ok | {:error, term()}
-  def verify_inversion(blocks, %CID{} = new_root, previous_root, ops) when is_map(blocks) and is_list(ops) do
+  def verify_inversion(blocks, %CID{} = new_root, previous_root, ops)
+      when is_map(blocks) and is_list(ops) do
     Inversion.verify(blocks, new_root, previous_root, ops)
   end
 
@@ -241,7 +242,8 @@ defmodule ProtoRune.MST do
     end
   end
 
-  defp verify_op(blocks, root_cid, %{action: action, path: path, cid: cid}) when action in [:create, :update] do
+  defp verify_op(blocks, root_cid, %{action: action, path: path, cid: cid})
+       when action in [:create, :update] do
     case verify_proof(blocks, root_cid, path) do
       {:ok, {:included, ^cid}} -> :ok
       {:ok, {:included, actual}} -> {:error, {:cid_mismatch, cid, actual}}

@@ -156,7 +156,10 @@ defmodule ProtoRune.BotTest do
           end
         )
 
-      start_supervised!({Poller, client: client, handler: self(), interval: 1, process_from: @process_from})
+      start_supervised!(
+        {Poller, client: client, handler: self(), interval: 1, process_from: @process_from}
+      )
+
       assert_receive :poll_requested
       refute_receive :poll_requested, 100
       refute_receive {:bot_event, _event}, 0
@@ -186,7 +189,9 @@ defmodule ProtoRune.BotTest do
         handler: fn request, _opts -> response_fun.(request) end
       )
 
-    start_supervised!({Poller, client: client, handler: handler, interval: 60, process_from: @process_from})
+    start_supervised!(
+      {Poller, client: client, handler: handler, interval: 60, process_from: @process_from}
+    )
   end
 
   defp notification(reason, indexed_at, reason_subject \\ nil) do

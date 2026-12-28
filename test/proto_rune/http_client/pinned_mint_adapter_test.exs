@@ -110,7 +110,9 @@ defmodule ProtoRune.HTTPClient.Adapters.PinnedMintTest do
         max_body_bytes: 5
       )
 
-    assert {:error, :response_too_large} = PinnedMint.request(:get, "https://alice.test/doc", opts)
+    assert {:error, :response_too_large} =
+             PinnedMint.request(:get, "https://alice.test/doc", opts)
+
     assert_received :fake_mint_closed
   end
 
@@ -127,7 +129,9 @@ defmodule ProtoRune.HTTPClient.Adapters.PinnedMintTest do
         max_body_bytes: 5
       )
 
-    assert {:error, :response_too_large} = PinnedMint.request(:get, "https://alice.test/doc", opts)
+    assert {:error, :response_too_large} =
+             PinnedMint.request(:get, "https://alice.test/doc", opts)
+
     assert_received :fake_mint_closed
   end
 

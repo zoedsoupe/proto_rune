@@ -23,7 +23,14 @@ defmodule ProtoRune.Bsky.EmbedTest do
 
         body =
           if url =~ "uploadBlob" do
-            %{"blob" => %{"$type" => "blob", "ref" => %{"$link" => "bafkfake"}, "mimeType" => "image/png", "size" => 3}}
+            %{
+              "blob" => %{
+                "$type" => "blob",
+                "ref" => %{"$link" => "bafkfake"},
+                "mimeType" => "image/png",
+                "size" => 3
+              }
+            }
           else
             %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "cid1"}
           end
@@ -44,13 +51,19 @@ defmodule ProtoRune.Bsky.EmbedTest do
 
       assert embed[:"$type"] == "app.bsky.embed.images"
 
-      assert [%{alt: "a cat", image: @blob, aspect_ratio: %{width: 100, height: 80}}, %{alt: "", image: @blob}] =
+      assert [
+               %{alt: "a cat", image: @blob, aspect_ratio: %{width: 100, height: 80}},
+               %{alt: "", image: @blob}
+             ] =
                embed[:images]
     end
 
     test "external/4 builds a link card with optional thumb" do
       assert Embed.external("https://x.test", "T", "D") ==
-               %{:"$type" => "app.bsky.embed.external", external: %{uri: "https://x.test", title: "T", description: "D"}}
+               %{
+                 :"$type" => "app.bsky.embed.external",
+                 external: %{uri: "https://x.test", title: "T", description: "D"}
+               }
 
       with_thumb = Embed.external("https://x.test", "T", "D", @blob)
       assert with_thumb[:external][:thumb] == @blob
@@ -113,12 +126,17 @@ defmodule ProtoRune.Bsky.EmbedTest do
 
       assert opts[:json]["record"]["embed"] == %{
                "$type" => "app.bsky.embed.external",
-               "external" => %{"uri" => "https://x.test", "title" => "Title", "description" => "Desc"}
+               "external" => %{
+                 "uri" => "https://x.test",
+                 "title" => "Title",
+                 "description" => "Desc"
+               }
              }
     end
 
     test "uploads :images and attaches an images embed", %{http: http} do
-      assert {:ok, _} = Bsky.post(@session, "cat tax", images: [{"png", "image/png", "a cat"}], http: http)
+      assert {:ok, _} =
+               Bsky.post(@session, "cat tax", images: [{"png", "image/png", "a cat"}], http: http)
 
       assert_received {:request, :post, upload_url, upload_opts}
       assert upload_url =~ "com.atproto.repo.uploadBlob"
@@ -134,7 +152,12 @@ defmodule ProtoRune.Bsky.EmbedTest do
     test "wraps a quote and :images into recordWithMedia", %{http: http} do
       quote = Embed.record("at://did:plc:x/app.bsky.feed.post/1", "cid1")
 
-      assert {:ok, _} = Bsky.post(@session, "this!", embed: quote, images: [{"png", "image/png", "a cat"}], http: http)
+      assert {:ok, _} =
+               Bsky.post(@session, "this!",
+                 embed: quote,
+                 images: [{"png", "image/png", "a cat"}],
+                 http: http
+               )
 
       assert_received {:request, :post, upload_url, _opts}
       assert upload_url =~ "uploadBlob"
@@ -155,7 +178,11 @@ defmodule ProtoRune.Bsky.EmbedTest do
       card = Embed.external("https://x.test", "T", "D")
 
       assert {:error, :conflicting_embeds} =
-               Bsky.post(@session, "nope", embed: card, images: [{"png", "image/png", "x"}], http: http)
+               Bsky.post(@session, "nope",
+                 embed: card,
+                 images: [{"png", "image/png", "x"}],
+                 http: http
+               )
     end
   end
 end

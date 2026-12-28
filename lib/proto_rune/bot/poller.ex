@@ -63,7 +63,8 @@ defmodule ProtoRune.Bot.Poller do
     {:noreply, %{state | client: client}}
   end
 
-  def handle_cast({:update_client, %{__struct__: module} = session}, state) when is_atom(module) do
+  def handle_cast({:update_client, %{__struct__: module} = session}, state)
+      when is_atom(module) do
     if session_module?(module) do
       {:noreply, %{state | client: %{state.client | session: session}}}
     else

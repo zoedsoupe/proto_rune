@@ -61,7 +61,10 @@ defmodule ProtoRune.ClientTest do
       client = Client.new("https://pds.test", handler: handler)
 
       assert {:ok, %{"ok" => true}} = XRPC.get(client, "app.bsky.actor.getProfile")
-      assert_received {:handled, %{method: :get, url: "https://pds.test/xrpc/app.bsky.actor.getProfile"}, []}
+
+      assert_received {:handled,
+                       %{method: :get, url: "https://pds.test/xrpc/app.bsky.actor.getProfile"},
+                       []}
     end
 
     test "accepts a module implementing Client.Handler" do
@@ -232,6 +235,7 @@ defmodule ProtoRune.ClientTest do
   end
 
   defp assert_post_mode(_mode, result, _body) do
-    assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"}} = result
+    assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"}} =
+             result
   end
 end

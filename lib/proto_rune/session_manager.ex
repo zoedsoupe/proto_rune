@@ -213,7 +213,8 @@ defmodule ProtoRune.SessionManager do
   defp valid_session?(%{__struct__: module}) when is_atom(module) do
     Code.ensure_loaded?(module) and function_exported?(module, :did, 1) and
       function_exported?(module, :handle, 1) and function_exported?(module, :service_url, 1) and
-      function_exported?(module, :authorization_headers, 3) and function_exported?(module, :refresh, 2)
+      function_exported?(module, :authorization_headers, 3) and
+      function_exported?(module, :refresh, 2)
   end
 
   defp valid_session?(_session), do: false
@@ -326,7 +327,10 @@ defmodule ProtoRune.SessionManager do
     {:noreply, next_state}
   end
 
-  defp finish_refresh({:error, {:oauth_error, _status, %{"error" => "invalid_grant"}} = reason}, state) do
+  defp finish_refresh(
+         {:error, {:oauth_error, _status, %{"error" => "invalid_grant"}} = reason},
+         state
+       ) do
     delete_session(state)
     reply_waiters(state.refresh_waiters, {:error, reason})
     {:stop, :normal, %{state | refresh_task: nil, refresh_waiters: []}}
@@ -354,7 +358,10 @@ defmodule ProtoRune.SessionManager do
         session
 
       {:error, reason} ->
-        Logger.warning("[#{__MODULE__}] ==> Could not load the stored session for #{did}: #{inspect(reason)}")
+        Logger.warning(
+          "[#{__MODULE__}] ==> Could not load the stored session for #{did}: #{inspect(reason)}"
+        )
+
         session
 
       other ->
@@ -404,10 +411,14 @@ defmodule ProtoRune.SessionManager do
             :ok
 
           {:error, reason} ->
-            Logger.warning("[#{__MODULE__}] ==> Could not delete the stored session: #{inspect(reason)}")
+            Logger.warning(
+              "[#{__MODULE__}] ==> Could not delete the stored session: #{inspect(reason)}"
+            )
 
           other ->
-            Logger.warning("[#{__MODULE__}] ==> Invalid store response while deleting session: #{inspect(other)}")
+            Logger.warning(
+              "[#{__MODULE__}] ==> Invalid store response while deleting session: #{inspect(other)}"
+            )
         end
     end
 
@@ -441,7 +452,10 @@ defmodule ProtoRune.SessionManager do
   end
 
   defp revoke(session, _refresh_opts) do
-    Logger.warning("[#{__MODULE__}] ==> No revocation known for #{inspect(session.__struct__)}, skipping")
+    Logger.warning(
+      "[#{__MODULE__}] ==> No revocation known for #{inspect(session.__struct__)}, skipping"
+    )
+
     :ok
   end
 
@@ -454,7 +468,10 @@ defmodule ProtoRune.SessionManager do
           {:ok, metadata}
 
         {:error, reason} ->
-          Logger.warning("[#{__MODULE__}] ==> Revocation failed for #{Session.did(session)}: #{inspect(reason)}")
+          Logger.warning(
+            "[#{__MODULE__}] ==> Revocation failed for #{Session.did(session)}: #{inspect(reason)}"
+          )
+
           {{:error, reason}, Map.put(metadata, :error, reason)}
       end
     end)

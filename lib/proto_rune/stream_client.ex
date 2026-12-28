@@ -114,7 +114,10 @@ defmodule ProtoRune.StreamClient do
         %{state | cursor: cursor || state.cursor}
 
       {:error, reason} ->
-        Logger.warning("[#{__MODULE__}] ==> Dropped undecodable #{state.tag} frame: #{inspect(reason)}")
+        Logger.warning(
+          "[#{__MODULE__}] ==> Dropped undecodable #{state.tag} frame: #{inspect(reason)}"
+        )
+
         state
     end
   end

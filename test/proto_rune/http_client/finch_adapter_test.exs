@@ -30,7 +30,10 @@ defmodule ProtoRune.HTTPClient.Adapters.FinchTest do
     end)
 
     assert {:ok, %{status: 200, body: ~s|{"ok":true}|}} =
-             FinchAdapter.request(:post, url <> "/json", json: %{hello: "world"}, finch: pool_name)
+             FinchAdapter.request(:post, url <> "/json",
+               json: %{hello: "world"},
+               finch: pool_name
+             )
   end
 
   test "sends form: bodies urlencoded with the form content type", %{
@@ -46,7 +49,8 @@ defmodule ProtoRune.HTTPClient.Adapters.FinchTest do
       {200, [], "ok"}
     end)
 
-    assert {:ok, %{status: 200}} = FinchAdapter.request(:post, url <> "/token", form: form, finch: pool_name)
+    assert {:ok, %{status: 200}} =
+             FinchAdapter.request(:post, url <> "/token", form: form, finch: pool_name)
   end
 
   test "sends raw body: with the caller's content type", %{

@@ -31,14 +31,22 @@ defmodule ProtoRune.SessionManagerTest do
     @impl true
     def put(did, session, opts) do
       Agent.update(opts[:pid], fn state ->
-        %{state | sessions: Map.put(state.sessions, did, session), events: [{:put, did} | state.events]}
+        %{
+          state
+          | sessions: Map.put(state.sessions, did, session),
+            events: [{:put, did} | state.events]
+        }
       end)
     end
 
     @impl true
     def delete(did, opts) do
       Agent.update(opts[:pid], fn state ->
-        %{state | sessions: Map.delete(state.sessions, did), events: [{:delete, did} | state.events]}
+        %{
+          state
+          | sessions: Map.delete(state.sessions, did),
+            events: [{:delete, did} | state.events]
+        }
       end)
     end
 
@@ -194,7 +202,12 @@ defmodule ProtoRune.SessionManagerTest do
           start:
             {Supervisor, :start_link,
              [
-               [{SessionManager, session: app_password_session(), refresh_opts: [http: http], refresh_fraction: 1.0}],
+               [
+                 {SessionManager,
+                  session: app_password_session(),
+                  refresh_opts: [http: http],
+                  refresh_fraction: 1.0}
+               ],
                [strategy: :one_for_one]
              ]},
           type: :supervisor
@@ -210,10 +223,11 @@ defmodule ProtoRune.SessionManagerTest do
   end
 
   describe "invalid_grant" do
-    test "deletes the stored session, invokes on_delete, and is not restarted under a supervisor", %{
-      store: store,
-      store_pid: store_pid
-    } do
+    test "deletes the stored session, invokes on_delete, and is not restarted under a supervisor",
+         %{
+           store: store,
+           store_pid: store_pid
+         } do
       test_pid = self()
       client = oauth_client()
       session = oauth_session(client)

@@ -27,7 +27,11 @@ defmodule ProtoRune.Atproto.RepoTest do
 
   describe "create_record" do
     test "custom string NSID passes through unvalidated and sends the NSID in the body" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/abc",
+          "cid" => "bafy123"
+        })
 
       record = %{"$type" => "com.example.thing", "anything" => "goes"}
 
@@ -53,7 +57,11 @@ defmodule ProtoRune.Atproto.RepoTest do
     end
 
     test "string keys are accepted and string record keys pass through unchanged" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/app.bsky.feed.post/abc",
+          "cid" => "bafy123"
+        })
 
       record = %{"nested_value" => %{"arbitrary" => [true, 42]}}
 
@@ -76,12 +84,20 @@ defmodule ProtoRune.Atproto.RepoTest do
     end
 
     test "accepts keyword params and camelizes atom record keys" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/abc",
+          "cid" => "bafy123"
+        })
 
       assert {:ok, _} =
                Repo.create_record(
                  @session,
-                 [repo: "did:plc:test", collection: "com.example.thing", record: %{custom_flag: true}],
+                 [
+                   repo: "did:plc:test",
+                   collection: "com.example.thing",
+                   record: %{custom_flag: true}
+                 ],
                  http: http
                )
 
@@ -97,18 +113,28 @@ defmodule ProtoRune.Atproto.RepoTest do
         %{collection: "com.example.thing", record: %{}},
         %{repo: "did:plc:test", collection: "com.example.thing", record: []},
         %{repo: "did:plc:test", collection: "com.example.thing", record: %{}, validate: "false"},
-        %{repo: "did:plc:test", collection: "com.example.thing", record: %{}, rkey: "1234567890123456"}
+        %{
+          repo: "did:plc:test",
+          collection: "com.example.thing",
+          record: %{},
+          rkey: "1234567890123456"
+        }
       ]
 
       for params <- invalid_params do
-        assert {:error, {:invalid_params, _reason}} = Repo.create_record(@session, params, http: http)
+        assert {:error, {:invalid_params, _reason}} =
+                 Repo.create_record(@session, params, http: http)
       end
 
       refute_received {:request, _, _, _}
     end
 
     test "optional params keep the same camelized wire keys" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/app.bsky.feed.post/abc",
+          "cid" => "bafy123"
+        })
 
       record = %{"$type": "app.bsky.feed.post", text: "hello"}
 
@@ -135,7 +161,12 @@ defmodule ProtoRune.Atproto.RepoTest do
 
     test "accepts a Client struct" do
       client = %ProtoRune.Client{service: "https://pds.test", session: @session}
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/abc", "cid" => "bafy123"})
+
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/abc",
+          "cid" => "bafy123"
+        })
 
       assert {:ok, _} =
                Repo.create_record(
@@ -152,7 +183,11 @@ defmodule ProtoRune.Atproto.RepoTest do
 
   describe "put_record" do
     test "custom string NSID passes through unvalidated and sends the NSID in the body" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/self",
+          "cid" => "bafy123"
+        })
 
       record = %{"$type" => "com.example.thing", "anything" => "goes"}
 
@@ -179,7 +214,11 @@ defmodule ProtoRune.Atproto.RepoTest do
     end
 
     test "string keys are accepted" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/self",
+          "cid" => "bafy123"
+        })
 
       record = %{"arbitrary" => %{"nested" => [1, true]}}
 
@@ -209,18 +248,29 @@ defmodule ProtoRune.Atproto.RepoTest do
         %{collection: "com.example.thing", rkey: "abc", record: %{}},
         %{repo: "did:plc:test", collection: "com.example.thing", record: %{}},
         %{repo: "did:plc:test", collection: "com.example.thing", rkey: "abc", record: []},
-        %{repo: "did:plc:test", collection: "com.example.thing", rkey: "abc", record: %{}, validate: 1}
+        %{
+          repo: "did:plc:test",
+          collection: "com.example.thing",
+          rkey: "abc",
+          record: %{},
+          validate: 1
+        }
       ]
 
       for params <- invalid_params do
-        assert {:error, {:invalid_params, _reason}} = Repo.put_record(@session, params, http: http)
+        assert {:error, {:invalid_params, _reason}} =
+                 Repo.put_record(@session, params, http: http)
       end
 
       refute_received {:request, _, _, _}
     end
 
     test "swap params keep the same camelized wire keys" do
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc", "cid" => "bafy456"})
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/app.bsky.feed.post/abc",
+          "cid" => "bafy456"
+        })
 
       record = %{"$type": "app.bsky.feed.post", text: "updated"}
 
@@ -246,12 +296,22 @@ defmodule ProtoRune.Atproto.RepoTest do
 
     test "accepts a Client struct" do
       client = %ProtoRune.Client{service: "https://pds.test", session: @session}
-      http = stub_json(self(), %{"uri" => "at://did:plc:test/com.example.thing/self", "cid" => "bafy123"})
+
+      http =
+        stub_json(self(), %{
+          "uri" => "at://did:plc:test/com.example.thing/self",
+          "cid" => "bafy123"
+        })
 
       assert {:ok, _} =
                Repo.put_record(
                  client,
-                 %{repo: "did:plc:test", collection: "com.example.thing", rkey: "self", record: %{}},
+                 %{
+                   repo: "did:plc:test",
+                   collection: "com.example.thing",
+                   rkey: "self",
+                   record: %{}
+                 },
                  http: http
                )
 
@@ -332,7 +392,9 @@ defmodule ProtoRune.Atproto.RepoTest do
       http = stub_json(self(), %{"records" => []})
 
       assert {:ok, %{"records" => []}} =
-               Repo.list_records(@session, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
+               Repo.list_records(
+                 @session,
+                 %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
 
       assert_received {:request, :get, _url, opts}
       assert auth_header(opts) == "Bearer token123"
@@ -342,7 +404,9 @@ defmodule ProtoRune.Atproto.RepoTest do
       http = stub_json(self(), %{"records" => []})
 
       assert {:ok, %{"records" => []}} =
-               Repo.list_records(nil, %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
+               Repo.list_records(nil, %{repo: "did:plc:test", collection: "app.bsky.feed.post"},
+                 http: http
+               )
 
       assert_received {:request, :get, _url, opts}
       assert auth_header(opts) == nil

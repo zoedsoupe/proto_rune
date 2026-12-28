@@ -11,10 +11,16 @@ defmodule ProtoRune.HTTPClient.RateLimiterTest do
     now_fun = fn -> Agent.get(clock, & &1) end
     sleep_fun = fn ms -> Agent.update(clock, &(&1 + ms)) end
 
-    {:ok, key: {:test, make_ref()}, table: table, clock: clock, now_fun: now_fun, sleep_fun: sleep_fun}
+    {:ok,
+     key: {:test, make_ref()}, table: table, clock: clock, now_fun: now_fun, sleep_fun: sleep_fun}
   end
 
-  test "allows requests under the limit", %{key: key, table: table, now_fun: now_fun, sleep_fun: sleep_fun} do
+  test "allows requests under the limit", %{
+    key: key,
+    table: table,
+    now_fun: now_fun,
+    sleep_fun: sleep_fun
+  } do
     for _ <- 1..5 do
       assert :ok =
                RateLimiter.await_turn(key,

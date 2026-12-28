@@ -25,7 +25,12 @@ defmodule ProtoRune.TransportDefaultsTest do
     for {protocol, name} <- [firehose: :firehose_default, jetstream: :jetstream_default] do
       pid =
         start_supervised!(
-          {Stream, protocol: protocol, name: name, handler: self(), relay: "ws://127.0.0.1:1", backoff_initial: 50}
+          {Stream,
+           protocol: protocol,
+           name: name,
+           handler: self(),
+           relay: "ws://127.0.0.1:1",
+           backoff_initial: 50}
         )
 
       assert :sys.get_state(pid).transport == Mint

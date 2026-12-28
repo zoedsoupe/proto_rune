@@ -33,7 +33,9 @@ defmodule ProtoRune.LoginTest do
       assert_received {:post, "https://bsky.social/xrpc/com.atproto.server.createSession"}
     end
 
-    test ":service opt targets the createSession call itself, normalized with /xrpc", %{http: http} do
+    test ":service opt targets the createSession call itself, normalized with /xrpc", %{
+      http: http
+    } do
       assert {:ok, %Session{} = session} =
                ProtoRune.login("alice.bsky.social", "app-password",
                  service: "https://pds.example.com",

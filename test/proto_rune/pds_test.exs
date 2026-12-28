@@ -32,7 +32,8 @@ defmodule ProtoRune.PDSTest do
 
   test "session login", %{server: server, url: url} do
     StubServer.expect_once(server, "POST", "/xrpc/com.atproto.server.createSession", fn req ->
-      assert %{"identifier" => "alice.test", "password" => "app-password"} = JSON.decode!(req.body)
+      assert %{"identifier" => "alice.test", "password" => "app-password"} =
+               JSON.decode!(req.body)
 
       json(%{
         "accessJwt" => "access",
@@ -75,7 +76,10 @@ defmodule ProtoRune.PDSTest do
 
       case req.query["cursor"] do
         nil ->
-          json(%{"records" => [%{"uri" => "at://#{@did}/app.bsky.feed.post/1"}], "cursor" => "page2"})
+          json(%{
+            "records" => [%{"uri" => "at://#{@did}/app.bsky.feed.post/1"}],
+            "cursor" => "page2"
+          })
 
         "page2" ->
           json(%{"records" => [%{"uri" => "at://#{@did}/app.bsky.feed.post/2"}]})
@@ -86,7 +90,11 @@ defmodule ProtoRune.PDSTest do
              Repo.list_records(session(url), repo: @did, collection: "app.bsky.feed.post")
 
     assert {:ok, %{"records" => [%{"uri" => second}]}} =
-             Repo.list_records(session(url), repo: @did, collection: "app.bsky.feed.post", cursor: "page2")
+             Repo.list_records(session(url),
+               repo: @did,
+               collection: "app.bsky.feed.post",
+               cursor: "page2"
+             )
 
     assert second =~ "app.bsky.feed.post/2"
     assert_received {:list_records, nil}

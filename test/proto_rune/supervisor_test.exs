@@ -68,13 +68,17 @@ defmodule ProtoRune.SupervisorTest do
 
     start_supervised!(%{
       id: :first_proto_rune_instance,
-      start: {ProtoRune, :start_link, [[name: first_name, retry: [max_attempts: 1], rate_limit: first_rate_limit]]},
+      start:
+        {ProtoRune, :start_link,
+         [[name: first_name, retry: [max_attempts: 1], rate_limit: first_rate_limit]]},
       type: :supervisor
     })
 
     start_supervised!(%{
       id: :second_proto_rune_instance,
-      start: {ProtoRune, :start_link, [[name: second_name, retry: [max_attempts: 4], rate_limit: second_rate_limit]]},
+      start:
+        {ProtoRune, :start_link,
+         [[name: second_name, retry: [max_attempts: 4], rate_limit: second_rate_limit]]},
       type: :supervisor
     })
 
@@ -88,13 +92,18 @@ defmodule ProtoRune.SupervisorTest do
     http = fake_http(fn _method, _url, _opts -> ok_response() end)
 
     assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, first_name} | http])
-    assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, second_name} | http])
+
+    assert {:ok, %{status: 200}} =
+             HTTPClient.request(:get, url, [{:instance, second_name} | http])
+
     refute_received {:slept, _, _}
 
     assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, first_name} | http])
     assert_received {:slept, :first, 60_000}
 
-    assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, second_name} | http])
+    assert {:ok, %{status: 200}} =
+             HTTPClient.request(:get, url, [{:instance, second_name} | http])
+
     assert_received {:slept, :second, 60_000}
   end
 
@@ -104,7 +113,8 @@ defmodule ProtoRune.SupervisorTest do
     assert {:error, {:invalid_option, :name, "must be a non-nil atom"}} =
              ProtoRune.start_link(name: "not-an-atom")
 
-    assert {:error, {:invalid_option, :finch, "must be false, true, a pool name atom, or a keyword list"}} =
+    assert {:error,
+            {:invalid_option, :finch, "must be false, true, a pool name atom, or a keyword list"}} =
              ProtoRune.start_link(name: Module.concat(__MODULE__, InvalidFinch), finch: "invalid")
   end
 

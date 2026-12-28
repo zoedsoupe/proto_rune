@@ -297,7 +297,8 @@ defmodule ProtoRune.HTTPClient.Adapters.PinnedMint do
 
   defp collect_responses([{:done, ref} | _rest], ref, _max, acc), do: {:done, acc}
 
-  defp collect_responses([_other | rest], ref, max, acc), do: collect_responses(rest, ref, max, acc)
+  defp collect_responses([_other | rest], ref, max, acc),
+    do: collect_responses(rest, ref, max, acc)
 
   defp declared_too_large?(_headers, nil), do: false
 

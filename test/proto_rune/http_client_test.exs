@@ -11,7 +11,8 @@ defmodule ProtoRune.HTTPClientTest do
     test "returns successful responses without retrying" do
       http = fake_http_from([ok_response()])
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, "https://example.com/xrpc/test", http)
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, "https://example.com/xrpc/test", http)
     end
 
     test "retries once and honors the Retry-After header" do
@@ -125,7 +126,9 @@ defmodule ProtoRune.HTTPClientTest do
       http = [rate_limited(), ok_response()] |> fake_http_from() |> Keyword.delete(:retry)
 
       assert {:ok, %{status: 200}} =
-               HTTPClient.request(:get, "https://example.com/xrpc/test", [{:instance, __MODULE__} | http])
+               HTTPClient.request(:get, "https://example.com/xrpc/test", [
+                 {:instance, __MODULE__} | http
+               ])
 
       assert_received {:slept, 50}
     end
@@ -155,11 +158,17 @@ defmodule ProtoRune.HTTPClientTest do
 
       url = "https://example.com/xrpc/test"
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+
       assert Agent.get(clock, & &1) == 0
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, url, [{:rate_limit, rate_limit} | http])
+
       assert Agent.get(clock, & &1) == 60_000
     end
 
@@ -175,10 +184,14 @@ defmodule ProtoRune.HTTPClientTest do
       ]
 
       assert {:ok, %{status: 200}} =
-               HTTPClient.request(:get, "https://one.example.com/xrpc/test", [{:rate_limit, rate_limit} | http])
+               HTTPClient.request(:get, "https://one.example.com/xrpc/test", [
+                 {:rate_limit, rate_limit} | http
+               ])
 
       assert {:ok, %{status: 200}} =
-               HTTPClient.request(:get, "https://two.example.com/xrpc/test", [{:rate_limit, rate_limit} | http])
+               HTTPClient.request(:get, "https://two.example.com/xrpc/test", [
+                 {:rate_limit, rate_limit} | http
+               ])
     end
 
     test "rate_limit: false disables throttling per request" do
@@ -192,7 +205,11 @@ defmodule ProtoRune.HTTPClientTest do
 
     test "does not throttle by default" do
       assert {:ok, %{status: 200}} =
-               HTTPClient.request(:get, "https://example.com/xrpc/test", fake_http_from([ok_response()]))
+               HTTPClient.request(
+                 :get,
+                 "https://example.com/xrpc/test",
+                 fake_http_from([ok_response()])
+               )
     end
 
     test "uses rate-limit defaults from a supervised instance" do
@@ -211,8 +228,12 @@ defmodule ProtoRune.HTTPClientTest do
       url = "https://example.com/xrpc/test"
       http = [ok_response(), ok_response()] |> fake_http_from() |> Keyword.delete(:retry)
 
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
-      assert {:ok, %{status: 200}} = HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
+
+      assert {:ok, %{status: 200}} =
+               HTTPClient.request(:get, url, [{:instance, __MODULE__} | http])
+
       assert Agent.get(clock, & &1) == 60_000
     end
   end

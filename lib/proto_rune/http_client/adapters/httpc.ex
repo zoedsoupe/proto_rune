@@ -46,7 +46,8 @@ defmodule ProtoRune.HTTPClient.Adapters.Httpc do
       if method in [:get, :head, :delete] and is_nil(body) do
         {String.to_charlist(url), charlist_headers}
       else
-        {String.to_charlist(url), charlist_headers, content_type || ~c"application/octet-stream", body || ""}
+        {String.to_charlist(url), charlist_headers, content_type || ~c"application/octet-stream",
+         body || ""}
       end
 
     http_opts = [timeout: timeout, autoredirect: false]
@@ -54,7 +55,9 @@ defmodule ProtoRune.HTTPClient.Adapters.Httpc do
 
     case :httpc.request(method, request, http_opts, body_format: :binary) do
       {:ok, {{_http_ver, status, _reason}, resp_headers, resp_body}} ->
-        resp_headers = Enum.map(resp_headers, fn {key, value} -> {to_string(key), to_string(value)} end)
+        resp_headers =
+          Enum.map(resp_headers, fn {key, value} -> {to_string(key), to_string(value)} end)
+
         {:ok, %{status: status, headers: resp_headers, body: IO.iodata_to_binary(resp_body)}}
 
       {:error, reason} ->

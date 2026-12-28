@@ -41,7 +41,8 @@ defmodule ProtoRune.Bsky.Post do
     build_post(target, %{text: text}, opts)
   end
 
-  def post(target, %{text: text, facets: facets}, opts) when is_binary(text) and is_list(facets) do
+  def post(target, %{text: text, facets: facets}, opts)
+      when is_binary(text) and is_list(facets) do
     build_post(target, %{text: text, facets: facets}, opts)
   end
 
@@ -51,7 +52,8 @@ defmodule ProtoRune.Bsky.Post do
   The reply is created with the same options as `post/3`, except `reply_to`
   is supplied as an argument.
   """
-  @spec reply(target(), String.t() | map(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  @spec reply(target(), String.t() | map(), String.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
   def reply(target, text, reply_to, opts \\ []) when is_binary(reply_to) do
     post(target, text, Keyword.put(opts, :reply_to, reply_to))
   end
@@ -138,7 +140,8 @@ defmodule ProtoRune.Bsky.Post do
     end
   end
 
-  defp maybe_video_embed(target, {data, content_type, alt}, http) when is_binary(data) and is_binary(content_type) do
+  defp maybe_video_embed(target, {data, content_type, alt}, http)
+       when is_binary(data) and is_binary(content_type) do
     with {:ok, %{"blob" => blob}} <- Repo.upload_blob(target, data, content_type, http: http) do
       {:ok, Embed.video(blob, alt: alt)}
     end
@@ -194,7 +197,19 @@ defmodule ProtoRune.Bsky.Post do
   def search_posts(target, query, opts \\ []) when is_binary(query) do
     params =
       opts
-      |> Keyword.take([:sort, :since, :until, :author, :lang, :domain, :url, :mentions, :tag, :limit, :cursor])
+      |> Keyword.take([
+        :sort,
+        :since,
+        :until,
+        :author,
+        :lang,
+        :domain,
+        :url,
+        :mentions,
+        :tag,
+        :limit,
+        :cursor
+      ])
       |> Map.new()
       |> Map.put(:q, query)
       |> Map.put_new(:limit, 25)

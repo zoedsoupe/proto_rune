@@ -506,9 +506,14 @@ defmodule ProtoRune.Bsky do
            },
            http: http
          ) do
-      {:ok, %{"value" => value}} -> {:ok, value}
-      {:error, %Error{reason: reason}} when reason in [:not_found, :record_not_found] -> {:ok, %{}}
-      {:error, _} = error -> error
+      {:ok, %{"value" => value}} ->
+        {:ok, value}
+
+      {:error, %Error{reason: reason}} when reason in [:not_found, :record_not_found] ->
+        {:ok, %{}}
+
+      {:error, _} = error ->
+        error
     end
   end
 

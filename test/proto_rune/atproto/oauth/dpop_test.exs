@@ -16,7 +16,9 @@ defmodule ProtoRune.Atproto.OAuth.DPoPTest do
 
     test "JWK coordinates match the public key point" do
       {private, jwk} = DPoP.generate_key()
-      {<<4, x::binary-32, y::binary-32>>, ^private} = :crypto.generate_key(:ecdh, :secp256r1, private)
+
+      {<<4, x::binary-32, y::binary-32>>, ^private} =
+        :crypto.generate_key(:ecdh, :secp256r1, private)
 
       assert Base.url_decode64!(jwk["x"], padding: false) == x
       assert Base.url_decode64!(jwk["y"], padding: false) == y
@@ -59,14 +61,24 @@ defmodule ProtoRune.Atproto.OAuth.DPoPTest do
     end
 
     test "strips query and fragment from htu", %{private: private, jwk: jwk} do
-      proof = DPoP.proof(private, jwk, :get, "https://pds.example.com/xrpc/app.bsky.feed.getTimeline?limit=10#frag")
+      proof =
+        DPoP.proof(
+          private,
+          jwk,
+          :get,
+          "https://pds.example.com/xrpc/app.bsky.feed.getTimeline?limit=10#frag"
+        )
+
       [_header, encoded_claims, _sig] = String.split(proof, ".")
 
-      assert decode(encoded_claims)["htu"] == "https://pds.example.com/xrpc/app.bsky.feed.getTimeline"
+      assert decode(encoded_claims)["htu"] ==
+               "https://pds.example.com/xrpc/app.bsky.feed.getTimeline"
     end
 
     test "includes the nonce when given", %{private: private, jwk: jwk} do
-      proof = DPoP.proof(private, jwk, :post, "https://auth.example.com/oauth/par", nonce: "nonce-1")
+      proof =
+        DPoP.proof(private, jwk, :post, "https://auth.example.com/oauth/par", nonce: "nonce-1")
+
       [_header, encoded_claims, _sig] = String.split(proof, ".")
 
       assert decode(encoded_claims)["nonce"] == "nonce-1"
@@ -74,7 +86,12 @@ defmodule ProtoRune.Atproto.OAuth.DPoPTest do
 
     test "binds the access token hash when given", %{private: private, jwk: jwk} do
       token = "access-token-123"
-      proof = DPoP.proof(private, jwk, :get, "https://pds.example.com/xrpc/endpoint", access_token: token)
+
+      proof =
+        DPoP.proof(private, jwk, :get, "https://pds.example.com/xrpc/endpoint",
+          access_token: token
+        )
+
       [_header, encoded_claims, _sig] = String.split(proof, ".")
 
       expected_ath = :sha256 |> :crypto.hash(token) |> Base.url_encode64(padding: false)

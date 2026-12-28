@@ -23,7 +23,8 @@ defmodule ProtoRune.Atproto.SyncTest do
           "handleIsCorrect" => true
         })
 
-      http = stub(self(), %{status: 200, body: body, headers: [{"content-type", "application/json"}]})
+      http =
+        stub(self(), %{status: 200, body: body, headers: [{"content-type", "application/json"}]})
 
       assert {:ok, %{"did" => "did:plc:abc123", "handleIsCorrect" => true}} =
                Sync.describe_repo("https://pds.test", "alice.test", http: http)
@@ -67,7 +68,12 @@ defmodule ProtoRune.Atproto.SyncTest do
     test "returns the CAR bytes as a binary body" do
       car = File.read!(@car_fixture)
 
-      http = stub(self(), %{status: 200, body: car, headers: [{"content-type", "application/vnd.ipld.car"}]})
+      http =
+        stub(self(), %{
+          status: 200,
+          body: car,
+          headers: [{"content-type", "application/vnd.ipld.car"}]
+        })
 
       assert {:ok, %{content_type: "application/vnd.ipld.car", body: ^car}} =
                Sync.get_repo("https://pds.test", "did:plc:abc123", http: http)
@@ -145,7 +151,12 @@ defmodule ProtoRune.Atproto.SyncTest do
       JSON.encode!(%{
         "id" => @did,
         "verificationMethod" => [
-          %{"id" => @did <> "#atproto", "type" => "Multikey", "controller" => @did, "publicKeyMultibase" => multibase}
+          %{
+            "id" => @did <> "#atproto",
+            "type" => "Multikey",
+            "controller" => @did,
+            "publicKeyMultibase" => multibase
+          }
         ]
       })
     end
@@ -155,7 +166,12 @@ defmodule ProtoRune.Atproto.SyncTest do
     # With :corrupt_record, the record block's bytes no longer hash to its
     # CID (the commit itself stays valid).
     defp signed_checkout(private, opts \\ []) do
-      record = %{"$type" => "com.example.post", "text" => "hello", "createdAt" => "2026-01-01T00:00:00.000Z"}
+      record = %{
+        "$type" => "com.example.post",
+        "text" => "hello",
+        "createdAt" => "2026-01-01T00:00:00.000Z"
+      }
+
       record_bytes = CBOR.encode(record)
       record_cid = cid_for(record_bytes)
 
@@ -170,7 +186,14 @@ defmodule ProtoRune.Atproto.SyncTest do
 
       node = %{
         "l" => nil,
-        "e" => [%{"p" => 0, "k" => CBOR.bytes("com.example.post/aaa"), "v" => link(record_cid), "t" => nil}]
+        "e" => [
+          %{
+            "p" => 0,
+            "k" => CBOR.bytes("com.example.post/aaa"),
+            "v" => link(record_cid),
+            "t" => nil
+          }
+        ]
       }
 
       node_bytes = CBOR.encode(node)
@@ -186,12 +209,18 @@ defmodule ProtoRune.Atproto.SyncTest do
 
       der = :crypto.sign(:ecdsa, :sha256, CBOR.encode(unsigned), [private, :secp256r1])
       {:"ECDSA-Sig-Value", r, s} = :public_key.der_decode(:"ECDSA-Sig-Value", der)
-      commit_bytes = CBOR.encode(Map.put(unsigned, "sig", <<r::unsigned-big-256, s::unsigned-big-256>>))
+
+      commit_bytes =
+        CBOR.encode(Map.put(unsigned, "sig", <<r::unsigned-big-256, s::unsigned-big-256>>))
+
       commit_cid = cid_for(commit_bytes)
 
       blocks = [{commit_cid, commit_bytes}, {node_cid, node_bytes}, {record_cid, record_bytes}]
       header = CBOR.encode(%{"version" => 1, "roots" => [link(commit_cid)]})
-      car = segment(header) <> Enum.map_join(blocks, fn {cid, bytes} -> segment(CID.to_binary(cid) <> bytes) end)
+
+      car =
+        segment(header) <>
+          Enum.map_join(blocks, fn {cid, bytes} -> segment(CID.to_binary(cid) <> bytes) end)
 
       {car, node_cid, record_cid}
     end
@@ -205,7 +234,8 @@ defmodule ProtoRune.Atproto.SyncTest do
       assert {:ok, %{did: @did, rev: "3jxs2aaa2ai", data: ^mst_root, blocks: blocks}} =
                Sync.verify_checkout(car, http: http)
 
-      assert {:ok, %{"com.example.post/aaa" => %{"text" => "hello"}}} = MST.records(blocks, mst_root)
+      assert {:ok, %{"com.example.post/aaa" => %{"text" => "hello"}}} =
+               MST.records(blocks, mst_root)
 
       assert_received {:request, :get, url, _opts}
       assert url == "https://plc.directory/#{@did}"
@@ -226,7 +256,9 @@ defmodule ProtoRune.Atproto.SyncTest do
 
       http = stub(self(), %{status: 200, body: did_doc_body(multibase)})
 
-      assert {:error, :did_mismatch} = Sync.verify_checkout(car, did: "did:plc:someoneelse", http: http)
+      assert {:error, :did_mismatch} =
+               Sync.verify_checkout(car, did: "did:plc:someoneelse", http: http)
+
       refute_received {:request, :get, _url, _opts}
     end
 

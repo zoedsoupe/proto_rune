@@ -43,7 +43,8 @@ defmodule ProtoRune.Stream.FirehoseTest do
       assert event.since == "3msmthujweu2f"
       assert %CID{} = event.prev_data
 
-      assert [%{action: :create, path: "app.bsky.feed.post/" <> _rkey, cid: %CID{}, prev: nil}] = event.ops
+      assert [%{action: :create, path: "app.bsky.feed.post/" <> _rkey, cid: %CID{}, prev: nil}] =
+               event.ops
     end
 
     test "resolves the record of a create op from the blocks" do
@@ -106,11 +107,17 @@ defmodule ProtoRune.Stream.FirehoseTest do
         "prev" => link(cid(5))
       }
 
-      assert {:ok, %Event{ops: [%{action: :create, prev: nil}]}} = Firehose.decode(commit_frame([create]))
-      assert {:ok, %Event{ops: [%{action: :update, prev: update_prev}]}} = Firehose.decode(commit_frame([update]))
+      assert {:ok, %Event{ops: [%{action: :create, prev: nil}]}} =
+               Firehose.decode(commit_frame([create]))
+
+      assert {:ok, %Event{ops: [%{action: :update, prev: update_prev}]}} =
+               Firehose.decode(commit_frame([update]))
+
       assert update_prev == cid(4)
 
-      assert {:ok, %Event{ops: [%{action: :delete, prev: delete_prev}]}} = Firehose.decode(commit_frame([delete]))
+      assert {:ok, %Event{ops: [%{action: :delete, prev: delete_prev}]}} =
+               Firehose.decode(commit_frame([delete]))
+
       assert delete_prev == cid(5)
     end
 
@@ -150,7 +157,8 @@ defmodule ProtoRune.Stream.FirehoseTest do
     test "decodes an error frame" do
       # %{"op" => -1} followed by %{"error" => "FutureCursor", "message" => "cursor too new"}
       data =
-        <<0xA1, 0x62, "op", 0x20, 0xA2, 0x65, "error", 0x6C, "FutureCursor", 0x67, "message", 0x6E, "cursor too new">>
+        <<0xA1, 0x62, "op", 0x20, 0xA2, 0x65, "error", 0x6C, "FutureCursor", 0x67, "message",
+          0x6E, "cursor too new">>
 
       assert {:ok, %Event{type: :error, cursor: nil} = event} = Firehose.decode(data)
       assert event.payload["error"] == "FutureCursor"
@@ -160,7 +168,8 @@ defmodule ProtoRune.Stream.FirehoseTest do
     test "decodes an info frame" do
       # %{"op" => 1, "t" => "#info"} followed by %{"name" => "OutdatedCursor"}
       data =
-        <<0xA2, 0x62, "op", 0x01, 0x61, "t", 0x65, "#info", 0xA1, 0x64, "name", 0x6E, "OutdatedCursor">>
+        <<0xA2, 0x62, "op", 0x01, 0x61, "t", 0x65, "#info", 0xA1, 0x64, "name", 0x6E,
+          "OutdatedCursor">>
 
       assert {:ok, %Event{type: :info, cursor: nil} = event} = Firehose.decode(data)
       assert event.payload["name"] == "OutdatedCursor"
@@ -201,7 +210,13 @@ defmodule ProtoRune.Stream.FirehoseTest do
     end
 
     test "returns an error for invalid operation and commit metadata links" do
-      invalid_op = %{"action" => "update", "path" => "app.example.record/key", "cid" => nil, "prev" => "not a link"}
+      invalid_op = %{
+        "action" => "update",
+        "path" => "app.example.record/key",
+        "cid" => nil,
+        "prev" => "not a link"
+      }
+
       assert {:error, :invalid_cid_link} = Firehose.decode(commit_frame([invalid_op]))
 
       assert {:error, :invalid_cid_link} =

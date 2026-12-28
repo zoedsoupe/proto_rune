@@ -29,7 +29,10 @@ defmodule ProtoRune.Atproto.Repo do
           {:ok, map()} | {:error, term()}
   def create_record(session, params, opts \\ []) do
     with {:ok, body} <- create_record_body(params) do
-      XRPC.post(session, "com.atproto.repo.createRecord", json: body, http: Keyword.get(opts, :http, []))
+      XRPC.post(session, "com.atproto.repo.createRecord",
+        json: body,
+        http: Keyword.get(opts, :http, [])
+      )
     end
   end
 
@@ -49,7 +52,8 @@ defmodule ProtoRune.Atproto.Repo do
         ) :: {:ok, map()} | {:error, term()}
   def get_record(params) when is_map(params) or is_list(params), do: get_record(nil, params, [])
 
-  def get_record(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+  def get_record(params, opts)
+      when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
     get_record(nil, params, opts)
   end
 
@@ -76,7 +80,10 @@ defmodule ProtoRune.Atproto.Repo do
           {:ok, map()} | {:error, term()}
   def put_record(session, params, opts \\ []) do
     with {:ok, body} <- put_record_body(params) do
-      XRPC.post(session, "com.atproto.repo.putRecord", json: body, http: Keyword.get(opts, :http, []))
+      XRPC.post(session, "com.atproto.repo.putRecord",
+        json: body,
+        http: Keyword.get(opts, :http, [])
+      )
     end
   end
 
@@ -148,9 +155,11 @@ defmodule ProtoRune.Atproto.Repo do
           map() | keyword(),
           keyword()
         ) :: {:ok, map()} | {:error, term()}
-  def list_records(params) when is_map(params) or is_list(params), do: list_records(nil, params, [])
+  def list_records(params) when is_map(params) or is_list(params),
+    do: list_records(nil, params, [])
 
-  def list_records(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+  def list_records(params, opts)
+      when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
     list_records(nil, params, opts)
   end
 
@@ -174,9 +183,11 @@ defmodule ProtoRune.Atproto.Repo do
           map() | keyword(),
           keyword()
         ) :: {:ok, map()} | {:error, term()}
-  def describe_repo(params) when is_map(params) or is_list(params), do: describe_repo(nil, params, [])
+  def describe_repo(params) when is_map(params) or is_list(params),
+    do: describe_repo(nil, params, [])
 
-  def describe_repo(params, opts) when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
+  def describe_repo(params, opts)
+      when (is_map(params) or is_list(params)) and is_list(opts) and not is_struct(params) do
     describe_repo(nil, params, opts)
   end
 
@@ -216,7 +227,13 @@ defmodule ProtoRune.Atproto.Repo do
          {:ok, validate} <- optional_param(params, :validate, &is_boolean/1),
          {:ok, swap_record} <- optional_param(params, :swap_record, &is_binary/1),
          {:ok, swap_commit} <- optional_param(params, :swap_commit, &is_binary/1) do
-      body = %{"repo" => repo, "collection" => collection, "rkey" => rkey, "record" => wire_map(record)}
+      body = %{
+        "repo" => repo,
+        "collection" => collection,
+        "rkey" => rkey,
+        "record" => wire_map(record)
+      }
+
       body = maybe_put(body, "validate", validate)
       body = maybe_put(body, "swapRecord", swap_record)
       body = maybe_put(body, "swapCommit", swap_commit)
@@ -306,7 +323,8 @@ defmodule ProtoRune.Atproto.Repo do
   """
   @spec upload_blob(Session.t() | ProtoRune.Client.t(), binary(), String.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
-  def upload_blob(session, data, content_type, opts \\ []) when is_binary(data) and is_binary(content_type) do
+  def upload_blob(session, data, content_type, opts \\ [])
+      when is_binary(data) and is_binary(content_type) do
     XRPC.post(session, "com.atproto.repo.uploadBlob",
       body: data,
       content_type: content_type,

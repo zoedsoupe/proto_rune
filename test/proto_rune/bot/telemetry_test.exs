@@ -67,7 +67,8 @@ defmodule ProtoRune.Bot.TelemetryTest do
 
     assert_receive {:telemetry, @event_start, %{system_time: _}, %{bot: TestBot, event: :mention}}
 
-    assert_receive {:telemetry, @event_stop, %{duration: duration}, %{bot: TestBot, event: :mention}}
+    assert_receive {:telemetry, @event_stop, %{duration: duration},
+                    %{bot: TestBot, event: :mention}}
 
     assert is_integer(duration)
   end
@@ -81,7 +82,12 @@ defmodule ProtoRune.Bot.TelemetryTest do
       )
 
     start_supervised!(
-      {Poller, client: client, handler: self(), name: name, interval: 60, process_from: ~N[2024-01-01 00:00:00]}
+      {Poller,
+       client: client,
+       handler: self(),
+       name: name,
+       interval: 60,
+       process_from: ~N[2024-01-01 00:00:00]}
     )
 
     assert_receive {:telemetry, @poll_start, %{system_time: _}, %{poller: ^name}}
@@ -100,10 +106,16 @@ defmodule ProtoRune.Bot.TelemetryTest do
       )
 
     start_supervised!(
-      {Poller, client: client, handler: self(), name: name, interval: 1, process_from: ~N[2024-01-01 00:00:00]}
+      {Poller,
+       client: client,
+       handler: self(),
+       name: name,
+       interval: 1,
+       process_from: ~N[2024-01-01 00:00:00]}
     )
 
-    assert_receive {:telemetry, @rate_limited, %{count: 1}, %{poller: ^name, retry_in: 30_000, attempt: 1}}
+    assert_receive {:telemetry, @rate_limited, %{count: 1},
+                    %{poller: ^name, retry_in: 30_000, attempt: 1}}
   end
 
   defp success(body), do: {:ok, %{status: 200, headers: %{}, body: body}}

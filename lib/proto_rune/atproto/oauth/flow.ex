@@ -60,7 +60,8 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
          {:ok, issuer} <- Discovery.protected_resource_issuer(pds, http),
          {:ok, metadata} <- Discovery.authorization_server_metadata(issuer, http),
          {:ok, par} <- push_authorization_request(client, metadata, identifier, opts) do
-      query = URI.encode_query(%{"client_id" => client.client_id, "request_uri" => par.request_uri})
+      query =
+        URI.encode_query(%{"client_id" => client.client_id, "request_uri" => par.request_uri})
 
       pending = %{
         did: did,
@@ -81,11 +82,13 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
 
   @doc "Exchanges an authorization code for a DPoP-bound OAuth session."
   @spec exchange_code(Client.t(), pending(), map(), keyword()) :: {:ok, Session.t()} | error()
-  def exchange_code(%Client{} = client, pending, params, opts \\ []) when is_map(pending) and is_map(params) do
+  def exchange_code(%Client{} = client, pending, params, opts \\ [])
+      when is_map(pending) and is_map(params) do
     with :ok <- verify_state(pending, params),
          :ok <- verify_issuer(pending, params),
          {:ok, code} <- fetch_code(params),
-         {:ok, data, nonce} <- exchange_request(client, pending, code, Keyword.get(opts, :http, [])) do
+         {:ok, data, nonce} <-
+           exchange_request(client, pending, code, Keyword.get(opts, :http, [])) do
       Session.parse(data, %{
         handle: pending.handle,
         service_url: pending.service_url,
@@ -119,7 +122,8 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
     refresh_with_client_id(client.client_id, session, opts)
   end
 
-  defp refresh_with_client_id(_client_id, %Session{refresh_token: nil}, _opts), do: {:error, :missing_refresh_token}
+  defp refresh_with_client_id(_client_id, %Session{refresh_token: nil}, _opts),
+    do: {:error, :missing_refresh_token}
 
   defp refresh_with_client_id(client_id, %Session{} = session, opts) do
     form = %{
@@ -169,7 +173,15 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
          {:ok, endpoint} <- Discovery.revocation_endpoint(session, http) do
       form = %{"token" => session.refresh_token, "client_id" => client_id}
 
-      case dpop_post(endpoint, form, session, session.dpop_nonce, true, session.access_token, http) do
+      case dpop_post(
+             endpoint,
+             form,
+             session,
+             session.dpop_nonce,
+             true,
+             session.access_token,
+             http
+           ) do
         {:ok, _body, _nonce} -> {:ok, :revoked}
         {:error, reason} -> {:error, reason}
       end
@@ -248,7 +260,10 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
   # server demands a nonce. `keys` carries the DPoP key material.
   defp dpop_post(url, form, keys, nonce, allow_retry, access_token, http) do
     proof =
-      DPoP.proof(keys.dpop_key, keys.dpop_jwk, :post, url, nonce: nonce, access_token: access_token)
+      DPoP.proof(keys.dpop_key, keys.dpop_jwk, :post, url,
+        nonce: nonce,
+        access_token: access_token
+      )
 
     headers = [{"dpop", proof}, {"accept", "application/json"}]
 
@@ -304,7 +319,12 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
   end
 
   defp handle_dpop_response(
-         {:ok, %{status: status, body: %{"error" => "use_dpop_nonce"} = body, headers: response_headers}},
+         {:ok,
+          %{
+            status: status,
+            body: %{"error" => "use_dpop_nonce"} = body,
+            headers: response_headers
+          }},
          url,
          form,
          keys,
@@ -333,7 +353,16 @@ defmodule ProtoRune.Atproto.OAuth.Flow do
     {:error, {:oauth_error, status, body}}
   end
 
-  defp handle_dpop_response({:error, reason}, _url, _form, _keys, _nonce, _retry?, _access_token, _http) do
+  defp handle_dpop_response(
+         {:error, reason},
+         _url,
+         _form,
+         _keys,
+         _nonce,
+         _retry?,
+         _access_token,
+         _http
+       ) do
     {:error, reason}
   end
 

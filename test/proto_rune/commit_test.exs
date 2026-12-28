@@ -53,7 +53,12 @@ defmodule ProtoRune.CommitTest do
     %{
       id: @did,
       verification_method: [
-        %{id: @did <> "#atproto", type: "Multikey", controller: @did, public_key_multibase: multibase}
+        %{
+          id: @did <> "#atproto",
+          type: "Multikey",
+          controller: @did,
+          public_key_multibase: multibase
+        }
       ]
     }
   end
@@ -97,12 +102,17 @@ defmodule ProtoRune.CommitTest do
       end
 
       test "rejects a document without an #atproto key", %{commit: commit, doc: doc} do
-        doc = %{doc | verification_method: [%{id: @did <> "#other", public_key_multibase: "zabc"}]}
+        doc = %{
+          doc
+          | verification_method: [%{id: @did <> "#other", public_key_multibase: "zabc"}]
+        }
+
         assert {:error, :missing_signing_key} = Commit.verify(commit, doc)
       end
 
       test "rejects a malformed signature", %{commit: commit, doc: doc} do
-        assert {:error, :invalid_signature_encoding} = Commit.verify(%{commit | "sig" => <<1, 2, 3>>}, doc)
+        assert {:error, :invalid_signature_encoding} =
+                 Commit.verify(%{commit | "sig" => <<1, 2, 3>>}, doc)
       end
     end
   end

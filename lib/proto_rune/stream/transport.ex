@@ -36,7 +36,8 @@ defmodule ProtoRune.Stream.Transport do
   `{:ok, conn, frames}` with the decoded frames, or `{:error, conn, reason}`
   when the connection failed.
   """
-  @callback stream(conn, message :: term) :: {:ok, conn, [frame]} | :unknown | {:error, conn, term}
+  @callback stream(conn, message :: term) ::
+              {:ok, conn, [frame]} | :unknown | {:error, conn, term}
 
   @doc """
   Closes the connection.

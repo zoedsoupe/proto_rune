@@ -142,7 +142,8 @@ defmodule ProtoRune.MSTTest do
       root = cid("root")
 
       blocks = %{
-        root => node(nil, [entry(0, "com.example.post/aaa", record1_cid), entry(17, "bbb", record2_cid)]),
+        root =>
+          node(nil, [entry(0, "com.example.post/aaa", record1_cid), entry(17, "bbb", record2_cid)]),
         record1_cid => record1,
         record2_cid => record2
       }
@@ -233,7 +234,8 @@ defmodule ProtoRune.MSTTest do
       {blocks, root, [_left, mid, _right]} = two_level_blocks()
       slice = Map.take(blocks, [root])
 
-      assert {:error, {:missing_block, ^mid}} = MST.verify_proof(slice, root, "com.example.post/aab9")
+      assert {:error, {:missing_block, ^mid}} =
+               MST.verify_proof(slice, root, "com.example.post/aab9")
     end
 
     test "walks blocks whose CID links were already resolved" do
@@ -283,7 +285,8 @@ defmodule ProtoRune.MSTTest do
       {blocks, mst_root} = fixture_blocks()
       ops = [%{action: :create, path: "com.example.post/nope", cid: cid("other")}]
 
-      assert {:error, {"com.example.post/nope", :not_included}} = MST.verify_ops(blocks, mst_root, ops)
+      assert {:error, {"com.example.post/nope", :not_included}} =
+               MST.verify_ops(blocks, mst_root, ops)
     end
 
     test "rejects an op whose claimed CID does not match the tree" do

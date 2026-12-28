@@ -4,7 +4,9 @@ defmodule ProtoRune.CIDTest do
   alias ProtoRune.CID
 
   # CIDv1 (dag-cbor, sha2-256) captured from a live firehose commit event
-  @cid_binary Base.decode16!("01711220C0BABF4DE5A988E81F967F36B1831067496BEA3DCF630F74D4018967AAF99D80")
+  @cid_binary Base.decode16!(
+                "01711220C0BABF4DE5A988E81F967F36B1831067496BEA3DCF630F74D4018967AAF99D80"
+              )
   @cid_string "bafyreigaxk7u3znjrdub7ft7g2yygedhjfv6upopmmhxjvabrft2v6m5qa"
 
   describe "from_binary/1" do
@@ -34,7 +36,9 @@ defmodule ProtoRune.CIDTest do
       cid = CID.from_dag_cbor("abc")
 
       assert CID.to_binary(cid) ==
-               Base.decode16!("01711220BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")
+               Base.decode16!(
+                 "01711220BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+               )
 
       assert CID.to_string(cid) == "bafyreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu"
     end
@@ -49,8 +53,16 @@ defmodule ProtoRune.CIDTest do
     test "rejects tampered bytes and non-sha2-256 multihashes" do
       cid = CID.from_dag_cbor("abc")
       refute CID.valid_bytes?(cid, "abd")
-      refute CID.valid_bytes?(%{cid | multihash: <<0x13, 0x20, :binary.part(cid.multihash, 2, 32)::binary>>}, "abc")
-      refute CID.valid_bytes?(%{cid | multihash: <<0x12, 0x1F, :binary.part(cid.multihash, 2, 32)::binary>>}, "abc")
+
+      refute CID.valid_bytes?(
+               %{cid | multihash: <<0x13, 0x20, :binary.part(cid.multihash, 2, 32)::binary>>},
+               "abc"
+             )
+
+      refute CID.valid_bytes?(
+               %{cid | multihash: <<0x12, 0x1F, :binary.part(cid.multihash, 2, 32)::binary>>},
+               "abc"
+             )
     end
   end
 

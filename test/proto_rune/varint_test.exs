@@ -26,7 +26,8 @@ defmodule ProtoRune.VarintTest do
     end
 
     test "returns an error on overlong varints" do
-      assert {:error, :invalid_varint} = Varint.read(<<0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01>>)
+      assert {:error, :invalid_varint} =
+               Varint.read(<<0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01>>)
     end
   end
 
@@ -42,7 +43,17 @@ defmodule ProtoRune.VarintTest do
     end
 
     test "roundtrips with read/1" do
-      for value <- [0, 1, 127, 128, 300, 16_383, 16_384, 4_294_967_295, 18_446_744_073_709_551_615] do
+      for value <- [
+            0,
+            1,
+            127,
+            128,
+            300,
+            16_383,
+            16_384,
+            4_294_967_295,
+            18_446_744_073_709_551_615
+          ] do
         assert {:ok, ^value, <<>>} = value |> Varint.encode() |> Varint.read()
       end
     end

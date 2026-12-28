@@ -41,7 +41,7 @@ defmodule ProtoRune.MixProject do
       {:mint, "~> 1.8"},
       {:mint_web_socket, "~> 1.0"},
       {:telemetry, "~> 1.4"},
-      {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
+      {:burnish, "~> 0.1", only: [:dev, :test], runtime: false},
       {:ex_doc, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}

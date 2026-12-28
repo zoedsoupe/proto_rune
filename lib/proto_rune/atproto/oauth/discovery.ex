@@ -97,7 +97,8 @@ defmodule ProtoRune.Atproto.OAuth.Discovery do
   match the requested issuer.
   """
   @spec authorization_server_metadata(String.t(), keyword()) :: {:ok, map()} | error()
-  def authorization_server_metadata(issuer, http_opts) when is_binary(issuer) and is_list(http_opts) do
+  def authorization_server_metadata(issuer, http_opts)
+      when is_binary(issuer) and is_list(http_opts) do
     url = String.trim_trailing(issuer, "/") <> "/.well-known/oauth-authorization-server"
 
     with {:ok, metadata} <- fetch_json(url, http_opts),
@@ -121,9 +122,11 @@ defmodule ProtoRune.Atproto.OAuth.Discovery do
   issuer or the authorization server does not advertise the endpoint.
   """
   @spec revocation_endpoint(String.t() | Session.t(), keyword()) :: {:ok, String.t()} | error()
-  def revocation_endpoint(%Session{issuer: nil}, _http_opts), do: {:error, :revocation_not_supported}
+  def revocation_endpoint(%Session{issuer: nil}, _http_opts),
+    do: {:error, :revocation_not_supported}
 
-  def revocation_endpoint(%Session{issuer: issuer}, http_opts), do: revocation_endpoint(issuer, http_opts)
+  def revocation_endpoint(%Session{issuer: issuer}, http_opts),
+    do: revocation_endpoint(issuer, http_opts)
 
   def revocation_endpoint(issuer, http_opts) when is_binary(issuer) and is_list(http_opts) do
     with {:ok, metadata} <- authorization_server_metadata(issuer, http_opts) do

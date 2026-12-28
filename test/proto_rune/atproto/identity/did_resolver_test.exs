@@ -45,13 +45,19 @@ defmodule ProtoRune.Atproto.Identity.DIDResolverTest do
           {:ok, %{status: 200, body: did_document_body(@other_did), headers: []}}
         end)
 
-      assert {:error, :did_mismatch} = DIDResolver.resolve_web("did:web:alice.test", retry_count: 0, http: http)
+      assert {:error, :did_mismatch} =
+               DIDResolver.resolve_web("did:web:alice.test", retry_count: 0, http: http)
     end
 
     test "rejects a document without an id" do
       http =
         fake_http(fn :get, _url, _opts ->
-          {:ok, %{status: 200, body: JSON.encode!(%{"alsoKnownAs" => ["at://alice.test"]}), headers: []}}
+          {:ok,
+           %{
+             status: 200,
+             body: JSON.encode!(%{"alsoKnownAs" => ["at://alice.test"]}),
+             headers: []
+           }}
         end)
 
       assert {:error, :invalid_format} = DIDResolver.resolve_plc(@did, retry_count: 0, http: http)
@@ -78,7 +84,9 @@ defmodule ProtoRune.Atproto.Identity.DIDResolverTest do
           {:ok, %{status: 200, body: did_document_body("did:web:alice.test"), headers: []}}
         end)
 
-      assert {:ok, doc} = DIDResolver.resolve_web("did:web:alice.test", retry_count: 0, http: http)
+      assert {:ok, doc} =
+               DIDResolver.resolve_web("did:web:alice.test", retry_count: 0, http: http)
+
       assert doc["id"] == "did:web:alice.test"
     end
   end

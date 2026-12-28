@@ -54,7 +54,9 @@ defmodule ProtoRune.CARTest do
     test "returns an error on an unsupported version" do
       # segment containing the map %{"version" => 99, "roots" => []}
       header = <<0xA2, 0x67, "version", 0x18, 0x63, 0x65, "roots", 0x80>>
-      assert {:error, {:unsupported_car_version, 99}} = CAR.read(<<byte_size(header), header::binary>>)
+
+      assert {:error, {:unsupported_car_version, 99}} =
+               CAR.read(<<byte_size(header), header::binary>>)
     end
 
     test "returns an error on truncated segments" do

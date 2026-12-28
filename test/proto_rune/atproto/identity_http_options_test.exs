@@ -41,7 +41,10 @@ defmodule ProtoRune.Atproto.IdentityHttpOptionsTest do
       end)
 
     assert {:ok, @did} =
-             Identity.resolve_handle(@handle, Keyword.put(no_dns(), :http, [max_body_bytes: 2048] ++ http))
+             Identity.resolve_handle(
+               @handle,
+               Keyword.put(no_dns(), :http, [max_body_bytes: 2048] ++ http)
+             )
 
     assert_received {:handle_http_opts, opts}
     assert opts[:max_body_bytes] == 2048
@@ -70,12 +73,16 @@ defmodule ProtoRune.Atproto.IdentityHttpOptionsTest do
 
     resolver = fn _host -> {:ok, [{93, 184, 216, 34}]} end
 
-    http_opts = [max_body_bytes: 2048, refuse_private_addresses: true, dns_resolver: resolver] ++ http
+    http_opts =
+      [max_body_bytes: 2048, refuse_private_addresses: true, dns_resolver: resolver] ++ http
+
     opts = Keyword.put(no_dns(), :http, http_opts)
     assert {:ok, doc} = Identity.validate_identity(@handle, opts)
     assert doc["id"] == @did
 
-    assert_received {:validated_request, "https://alice.test/.well-known/atproto-did", handle_opts}
+    assert_received {:validated_request, "https://alice.test/.well-known/atproto-did",
+                     handle_opts}
+
     assert_received {:validated_request, "https://plc.directory/" <> @did, did_opts}
 
     for request_opts <- [handle_opts, did_opts] do
@@ -100,7 +107,10 @@ defmodule ProtoRune.Atproto.IdentityHttpOptionsTest do
       end)
 
     assert {:ok, @did, @handle} =
-             Discovery.resolve_account(@handle, Keyword.put(no_dns(), :http, [max_body_bytes: 2048] ++ http))
+             Discovery.resolve_account(
+               @handle,
+               Keyword.put(no_dns(), :http, [max_body_bytes: 2048] ++ http)
+             )
 
     assert_received {:discovery_http_opts, opts}
     assert opts[:max_body_bytes] == 2048

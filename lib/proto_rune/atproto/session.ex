@@ -54,7 +54,9 @@ defmodule ProtoRune.Atproto.Session do
 
   @impl true
   def service_url(%__MODULE__{service_url: nil}), do: nil
-  def service_url(%__MODULE__{service_url: url}) when is_binary(url), do: normalize_service_url(url)
+
+  def service_url(%__MODULE__{service_url: url}) when is_binary(url),
+    do: normalize_service_url(url)
 
   @impl true
   def authorization_headers(%__MODULE__{} = session, _method, _url) do
@@ -165,7 +167,8 @@ defmodule ProtoRune.Atproto.Session do
 
   defp extract_service_url(did_doc) when is_map(did_doc) do
     with services when is_list(services) <- value(did_doc, :service, "service"),
-         %{} = service <- Enum.find(services, &(value(&1, :type, "type") == "AtprotoPersonalDataServer")),
+         %{} = service <-
+           Enum.find(services, &(value(&1, :type, "type") == "AtprotoPersonalDataServer")),
          url when is_binary(url) <- value(service, :service_endpoint, "serviceEndpoint") do
       normalize_service_url(url)
     else

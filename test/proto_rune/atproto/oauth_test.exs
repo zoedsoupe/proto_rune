@@ -52,7 +52,9 @@ defmodule ProtoRune.Atproto.OAuthTest do
 
       assert url =~ @authorize_url <> "?"
       assert url =~ "client_id=https%3A%2F%2Fmyapp.test%2Foauth%2Fclient-metadata.json"
-      assert url =~ "request_uri=" <> URI.encode_www_form("urn:ietf:params:oauth:request_uri:req-1")
+
+      assert url =~
+               "request_uri=" <> URI.encode_www_form("urn:ietf:params:oauth:request_uri:req-1")
 
       assert pending.did == @did
       assert pending.handle == nil
@@ -100,7 +102,10 @@ defmodule ProtoRune.Atproto.OAuthTest do
             {:ok,
              %{
                status: 201,
-               body: %{"request_uri" => "urn:ietf:params:oauth:request_uri:req-2", "expires_in" => 299},
+               body: %{
+                 "request_uri" => "urn:ietf:params:oauth:request_uri:req-2",
+                 "expires_in" => 299
+               },
                headers: [{"dpop-nonce", "nonce-y"}]
              }}
         end
@@ -111,7 +116,8 @@ defmodule ProtoRune.Atproto.OAuthTest do
     end
 
     test "returns an error for invalid identifiers", %{client: client, http: http} do
-      assert {:error, :invalid_identifier} = OAuth.authorization_url(client, "not a handle", http: http)
+      assert {:error, :invalid_identifier} =
+               OAuth.authorization_url(client, "not a handle", http: http)
     end
 
     test "returns an error when the DID document has no PDS", %{client: client, http: http} do
@@ -123,7 +129,10 @@ defmodule ProtoRune.Atproto.OAuthTest do
       assert {:error, :pds_not_found} = OAuth.authorization_url(client, @did, http: http)
     end
 
-    test "returns an error when protected resource metadata is malformed", %{client: client, http: http} do
+    test "returns an error when protected resource metadata is malformed", %{
+      client: client,
+      http: http
+    } do
       stub_identity()
 
       stub(:get, @pds_url <> "/.well-known/oauth-protected-resource", %{
@@ -131,7 +140,8 @@ defmodule ProtoRune.Atproto.OAuthTest do
         body: %{"resource" => @pds_url}
       })
 
-      assert {:error, :invalid_protected_resource_metadata} = OAuth.authorization_url(client, @did, http: http)
+      assert {:error, :invalid_protected_resource_metadata} =
+               OAuth.authorization_url(client, @did, http: http)
     end
 
     test "returns an error when the metadata issuer does not match", %{client: client, http: http} do
@@ -186,7 +196,8 @@ defmodule ProtoRune.Atproto.OAuthTest do
 
       params = %{"code" => "code-123", "state" => pending.state, "iss" => @issuer}
 
-      assert {:ok, %Session{} = session} = OAuth.exchange_code(client, pending, params, http: http)
+      assert {:ok, %Session{} = session} =
+               OAuth.exchange_code(client, pending, params, http: http)
 
       assert session.did == @did
       assert session.access_token == "at-1"
@@ -215,7 +226,9 @@ defmodule ProtoRune.Atproto.OAuthTest do
       pending = pending(client)
 
       assert {:error, :state_mismatch} =
-               OAuth.exchange_code(client, pending, %{"code" => "code-123", "state" => "forged"}, http: http)
+               OAuth.exchange_code(client, pending, %{"code" => "code-123", "state" => "forged"},
+                 http: http
+               )
     end
 
     test "rejects a mismatched issuer", %{client: client, http: http} do
@@ -230,7 +243,10 @@ defmodule ProtoRune.Atproto.OAuthTest do
       pending = pending(client)
 
       assert {:error, :missing_code} =
-               OAuth.exchange_code(client, pending, %{"state" => pending.state, "error" => "access_denied"}, http: http)
+               OAuth.exchange_code(
+                 client,
+                 pending,
+                 %{"state" => pending.state, "error" => "access_denied"}, http: http)
     end
 
     test "propagates token endpoint errors", %{client: client, http: http} do
@@ -243,7 +259,9 @@ defmodule ProtoRune.Atproto.OAuthTest do
       })
 
       assert {:error, {:oauth_error, 400, %{"error" => "invalid_grant"}}} =
-               OAuth.exchange_code(client, pending, %{"code" => "bad", "state" => pending.state}, http: http)
+               OAuth.exchange_code(client, pending, %{"code" => "bad", "state" => pending.state},
+                 http: http
+               )
     end
   end
 
@@ -331,7 +349,10 @@ defmodule ProtoRune.Atproto.OAuthTest do
       assert {:ok, :revoked} = OAuth.revoke(session, http: http)
     end
 
-    test "returns :revocation_not_supported when the server declares no endpoint", %{client: client, http: http} do
+    test "returns :revocation_not_supported when the server declares no endpoint", %{
+      client: client,
+      http: http
+    } do
       session = session(client)
 
       stub(:get, @issuer <> "/.well-known/oauth-authorization-server", %{
@@ -339,7 +360,8 @@ defmodule ProtoRune.Atproto.OAuthTest do
         body: authorization_server_metadata()
       })
 
-      assert {:error, :revocation_not_supported} = OAuth.revoke(session, client_id: client.client_id, http: http)
+      assert {:error, :revocation_not_supported} =
+               OAuth.revoke(session, client_id: client.client_id, http: http)
     end
 
     test "propagates revocation endpoint errors", %{client: client, http: http} do
@@ -359,7 +381,8 @@ defmodule ProtoRune.Atproto.OAuthTest do
     test "returns an error without a refresh token", %{client: client, http: http} do
       session = %{session(client) | refresh_token: nil}
 
-      assert {:error, :missing_refresh_token} = OAuth.revoke(session, client_id: client.client_id, http: http)
+      assert {:error, :missing_refresh_token} =
+               OAuth.revoke(session, client_id: client.client_id, http: http)
     end
 
     test "requires a client_id", %{client: client} do

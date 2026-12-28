@@ -37,7 +37,8 @@ defmodule ProtoRune.Bsky.Embed do
   (a blob reference). `:aspect_ratio` (`%{width: w, height: h}`) is
   optional. At most 4 images per post.
   """
-  @spec images([%{:alt => String.t(), :image => blob(), optional(:aspect_ratio) => map()}]) :: embed()
+  @spec images([%{:alt => String.t(), :image => blob(), optional(:aspect_ratio) => map()}]) ::
+          embed()
   def images(images) when is_list(images) and length(images) in 1..4 do
     %{:"$type" => "app.bsky.embed.images", images: Enum.map(images, &image/1)}
   end
@@ -101,8 +102,15 @@ defmodule ProtoRune.Bsky.Embed do
   with an `images/1`, `video/2` or `external/4` media embed.
   """
   @spec record_with_media(embed(), embed()) :: embed()
-  def record_with_media(%{:"$type" => "app.bsky.embed.record"} = record, %{:"$type" => media_type} = media)
-      when media_type in ["app.bsky.embed.images", "app.bsky.embed.video", "app.bsky.embed.external"] do
+  def record_with_media(
+        %{:"$type" => "app.bsky.embed.record"} = record,
+        %{:"$type" => media_type} = media
+      )
+      when media_type in [
+             "app.bsky.embed.images",
+             "app.bsky.embed.video",
+             "app.bsky.embed.external"
+           ] do
     %{:"$type" => "app.bsky.embed.recordWithMedia", record: record, media: media}
   end
 

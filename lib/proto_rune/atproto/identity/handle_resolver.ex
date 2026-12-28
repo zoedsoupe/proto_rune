@@ -69,7 +69,8 @@ defmodule ProtoRune.Atproto.Identity.HandleResolver do
 
   Makes a GET request to https://<handle>/.well-known/atproto-did.
   """
-  @spec resolve_https(String.t(), resolution_opts()) :: {:ok, String.t()} | {:error, error_reason()}
+  @spec resolve_https(String.t(), resolution_opts()) ::
+          {:ok, String.t()} | {:error, error_reason()}
   def resolve_https(handle, opts \\ []) do
     url = "https://#{handle}/.well-known/atproto-did"
     timeout = Keyword.get(opts, :timeout, @default_timeout)

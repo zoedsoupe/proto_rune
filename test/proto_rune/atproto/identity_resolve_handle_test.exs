@@ -14,7 +14,8 @@ defmodule ProtoRune.Atproto.IdentityResolveHandleXRPCTest do
     test "resolves a handle against the given PDS" do
       http = stub(self(), %{status: 200, body: JSON.encode!(%{"did" => "did:plc:abc123"})})
 
-      assert {:ok, "did:plc:abc123"} = Identity.resolve_handle("https://pds.test", "alice.test", http: http)
+      assert {:ok, "did:plc:abc123"} =
+               Identity.resolve_handle("https://pds.test", "alice.test", http: http)
 
       assert_received {:request, :get, url, _opts}
       assert url == "https://pds.test/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"
@@ -26,11 +27,14 @@ defmodule ProtoRune.Atproto.IdentityResolveHandleXRPCTest do
       assert {:ok, "did:plc:abc123"} = Identity.resolve_handle(nil, "alice.test", http: http)
 
       assert_received {:request, :get, url, _opts}
-      assert url == "https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"
+
+      assert url ==
+               "https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"
     end
 
     test "rejects malformed handles without hitting the wire" do
-      assert {:error, :invalid_format} = Identity.resolve_handle("https://pds.test", "not a handle")
+      assert {:error, :invalid_format} =
+               Identity.resolve_handle("https://pds.test", "not a handle")
     end
   end
 end

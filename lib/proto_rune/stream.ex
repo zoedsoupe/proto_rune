@@ -173,7 +173,10 @@ defmodule ProtoRune.Stream do
   defp valid_name?(nil), do: true
   defp valid_name?(name) when is_atom(name), do: true
   defp valid_name?({:global, name}) when not is_nil(name), do: true
-  defp valid_name?({:via, module, name}) when is_atom(module) and not is_nil(module) and not is_nil(name), do: true
+
+  defp valid_name?({:via, module, name})
+       when is_atom(module) and not is_nil(module) and not is_nil(name), do: true
+
   defp valid_name?(_name), do: false
 
   defp config(%{protocol: :firehose} = data) do

@@ -48,7 +48,14 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
     end
 
     test "classifies literal ipv6 hosts" do
-      for host <- ["[::1]", "[fe80::1]", "[fc00::1]", "[fd12::1]", "[ff02::1]", "[::ffff:127.0.0.1]"] do
+      for host <- [
+            "[::1]",
+            "[fe80::1]",
+            "[fc00::1]",
+            "[fd12::1]",
+            "[ff02::1]",
+            "[::ffff:127.0.0.1]"
+          ] do
         http = fake_http(fn _m, _url, _opts -> flunk("request issued for #{host}") end)
 
         assert {:error, :forbidden_address} =
@@ -79,13 +86,17 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
       http = router(%{"https://127.0.0.1/doc" => @ok})
 
       assert {:ok, %{status: 200}} =
-               SSRF.get("https://127.0.0.1/doc", [instance: instance, refuse_private_addresses: false] ++ http)
+               SSRF.get(
+                 "https://127.0.0.1/doc",
+                 [instance: instance, refuse_private_addresses: false] ++ http
+               )
     end
   end
 
   describe "scheme check" do
     test "refuses non-https urls" do
-      assert {:error, :insecure_scheme} = SSRF.get("http://93.184.216.34/doc", fake_http(fn _m, _u, _o -> @ok end))
+      assert {:error, :insecure_scheme} =
+               SSRF.get("http://93.184.216.34/doc", fake_http(fn _m, _u, _o -> @ok end))
     end
   end
 
@@ -94,7 +105,8 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
       http =
         router(%{
           "https://93.184.216.34/doc" =>
-            {:ok, %{status: 302, headers: [{"location", "https://93.184.216.34/moved"}], body: ""}},
+            {:ok,
+             %{status: 302, headers: [{"location", "https://93.184.216.34/moved"}], body: ""}},
           "https://93.184.216.34/moved" => @ok
         })
 

@@ -60,7 +60,8 @@ defmodule ProtoRune.CID do
   Checks whether the given bytes match a CID's exact sha2-256 multihash.
   """
   @spec valid_bytes?(t, binary) :: boolean
-  def valid_bytes?(%__MODULE__{multihash: <<0x12, 0x20, digest::binary-32>>}, bytes) when is_binary(bytes) do
+  def valid_bytes?(%__MODULE__{multihash: <<0x12, 0x20, digest::binary-32>>}, bytes)
+      when is_binary(bytes) do
     :crypto.hash(:sha256, bytes) == digest
   end
 

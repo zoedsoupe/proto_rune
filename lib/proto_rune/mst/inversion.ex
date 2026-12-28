@@ -60,7 +60,8 @@ defmodule ProtoRune.MST.Inversion do
     end
   end
 
-  def verify(blocks, %CID{} = new_root, %CID{} = previous_root, ops) when is_map(blocks) and is_list(ops) do
+  def verify(blocks, %CID{} = new_root, %CID{} = previous_root, ops)
+      when is_map(blocks) and is_list(ops) do
     with :ok <- validate_prev_fields(ops),
          :ok <- validate_unique_paths(ops),
          {:ok, root_level} <- root_level_for_ops(blocks, new_root, ops),
@@ -168,7 +169,8 @@ defmodule ProtoRune.MST.Inversion do
     end
   end
 
-  defp validate_current_op(blocks, root, level, %{action: :delete, path: path}) when is_binary(path) do
+  defp validate_current_op(blocks, root, level, %{action: :delete, path: path})
+       when is_binary(path) do
     with :ok <- validate_key(path),
          {:ok, actual} <- search(blocks, root, path, level) do
       case actual do
@@ -180,7 +182,8 @@ defmodule ProtoRune.MST.Inversion do
     end
   end
 
-  defp validate_current_op(_blocks, _root, _level, %{path: path}) when is_binary(path), do: {:error, {path, :invalid_op}}
+  defp validate_current_op(_blocks, _root, _level, %{path: path}) when is_binary(path),
+    do: {:error, {path, :invalid_op}}
 
   defp validate_current_op(_blocks, _root, _level, _op), do: {:error, {"", :invalid_op}}
 
@@ -219,8 +222,9 @@ defmodule ProtoRune.MST.Inversion do
     end
   end
 
-  defp invert_op(_blocks, _root, _level, %{action: action, path: path}) when action in [:update, :delete],
-    do: {:error, {path, :missing_prev}}
+  defp invert_op(_blocks, _root, _level, %{action: action, path: path})
+       when action in [:update, :delete],
+       do: {:error, {path, :missing_prev}}
 
   defp invert_op(_blocks, _root, _level, %{path: path}), do: {:error, {path, :invalid_op}}
   defp invert_op(_blocks, _root, _level, _op), do: {:error, {"", :invalid_op}}
@@ -500,7 +504,8 @@ defmodule ProtoRune.MST.Inversion do
     end
   end
 
-  defp decode_node(%{"l" => left, "e" => entries} = raw) when is_list(entries) and map_size(raw) == 2 do
+  defp decode_node(%{"l" => left, "e" => entries} = raw)
+       when is_list(entries) and map_size(raw) == 2 do
     with {:ok, left} <- nullable_cid(left),
          {:ok, keys, children} <- decode_entries(entries, "", [left], []) do
       {:ok, %{keys: keys, children: children}}
@@ -511,7 +516,8 @@ defmodule ProtoRune.MST.Inversion do
 
   defp decode_node(_raw), do: {:error, :invalid_node}
 
-  defp decode_entries([], _previous, children, keys), do: {:ok, Enum.reverse(keys), Enum.reverse(children)}
+  defp decode_entries([], _previous, children, keys),
+    do: {:ok, Enum.reverse(keys), Enum.reverse(children)}
 
   defp decode_entries(
          [%{"p" => prefix, "k" => suffix, "v" => value_link, "t" => child_link} = entry | rest],
@@ -600,10 +606,14 @@ defmodule ProtoRune.MST.Inversion do
   defp child_upper(keys, index, upper) when index == length(keys), do: upper
   defp child_upper(keys, index, _upper), do: keys |> Enum.at(index) |> elem(0)
 
-  defp put_child(node, index, child), do: %{node | children: List.replace_at(node.children, index, child)}
+  defp put_child(node, index, child),
+    do: %{node | children: List.replace_at(node.children, index, child)}
 
   defp put_value(node, index, value),
-    do: %{node | keys: List.replace_at(node.keys, index, {elem(Enum.at(node.keys, index), 0), value})}
+    do: %{
+      node
+      | keys: List.replace_at(node.keys, index, {elem(Enum.at(node.keys, index), 0), value})
+    }
 
   defp insert_entry(node, index, key, value, left, right) do
     %{
@@ -620,7 +630,8 @@ defmodule ProtoRune.MST.Inversion do
 
   defp persist_root(node, blocks), do: persist_node(node, blocks)
 
-  defp persist_node(%{keys: keys, children: children}, blocks) when length(children) == length(keys) + 1 do
+  defp persist_node(%{keys: keys, children: children}, blocks)
+       when length(children) == length(keys) + 1 do
     entries =
       keys
       |> Enum.with_index()

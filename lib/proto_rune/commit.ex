@@ -58,7 +58,8 @@ defmodule ProtoRune.Commit do
   `{:error, reason}`.
   """
   @spec verify(commit(), map()) :: :ok | {:error, atom()}
-  def verify(%{"did" => did, "sig" => sig} = commit, did_document) when is_binary(sig) and byte_size(sig) == 64 do
+  def verify(%{"did" => did, "sig" => sig} = commit, did_document)
+      when is_binary(sig) and byte_size(sig) == 64 do
     with :ok <- check_did(did, did_document),
          {:ok, point, curve} <- SigningKey.from_did_doc(did_document) do
       unsigned = unsigned_bytes(commit)

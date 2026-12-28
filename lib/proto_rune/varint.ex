@@ -39,7 +39,8 @@ defmodule ProtoRune.Varint do
   @spec read(binary) :: {:ok, non_neg_integer, binary} | {:error, atom}
   def read(binary), do: read(binary, 0, 0)
 
-  defp read(<<0::1, chunk::7, rest::binary>>, acc, shift) when shift < 64, do: {:ok, acc ||| chunk <<< shift, rest}
+  defp read(<<0::1, chunk::7, rest::binary>>, acc, shift) when shift < 64,
+    do: {:ok, acc ||| chunk <<< shift, rest}
 
   defp read(<<1::1, chunk::7, rest::binary>>, acc, shift) when shift < 64 do
     read(rest, acc ||| chunk <<< shift, shift + 7)

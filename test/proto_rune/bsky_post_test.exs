@@ -60,7 +60,8 @@ defmodule ProtoRune.BskyPostTest do
         |> RichText.link("this project", "https://example.com")
         |> RichText.build()
 
-      assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"}} = Bsky.post(@session, rt, http: http)
+      assert {:ok, %{"uri" => "at://did:plc:test/app.bsky.feed.post/abc"}} =
+               Bsky.post(@session, rt, http: http)
 
       assert_received {:request, :post, _url, opts}
 
@@ -96,7 +97,12 @@ defmodule ProtoRune.BskyPostTest do
 
       record = body["record"]
       assert record["$type"] == "app.bsky.feed.like"
-      assert record["subject"] == %{"uri" => "at://did:plc:x/app.bsky.feed.post/1", "cid" => "cid1"}
+
+      assert record["subject"] == %{
+               "uri" => "at://did:plc:x/app.bsky.feed.post/1",
+               "cid" => "cid1"
+             }
+
       assert is_binary(record["createdAt"])
       assert {:ok, _dt, _offset} = DateTime.from_iso8601(record["createdAt"])
     end
@@ -116,7 +122,12 @@ defmodule ProtoRune.BskyPostTest do
 
       record = body["record"]
       assert record["$type"] == "app.bsky.feed.repost"
-      assert record["subject"] == %{"uri" => "at://did:plc:x/app.bsky.feed.post/1", "cid" => "cid1"}
+
+      assert record["subject"] == %{
+               "uri" => "at://did:plc:x/app.bsky.feed.post/1",
+               "cid" => "cid1"
+             }
+
       assert is_binary(record["createdAt"])
       assert {:ok, _dt, _offset} = DateTime.from_iso8601(record["createdAt"])
     end
@@ -156,7 +167,8 @@ defmodule ProtoRune.BskyPostTest do
           {:ok, %{status: 200, headers: %{}, body: body}}
         end)
 
-      assert {:ok, _} = Bsky.post(@session, "cat video", video: {"mp4", "video/mp4", "a cat"}, http: http)
+      assert {:ok, _} =
+               Bsky.post(@session, "cat video", video: {"mp4", "video/mp4", "a cat"}, http: http)
 
       assert_received {:request, :post, upload_url, upload_opts}
       assert upload_url =~ "com.atproto.repo.uploadBlob"
@@ -197,7 +209,11 @@ defmodule ProtoRune.BskyPostTest do
       quote = Embed.record("at://did:plc:x/app.bsky.feed.post/1", "cid1")
 
       assert {:ok, _} =
-               Bsky.post(@session, "this!", embed: quote, video: {"mp4", "video/mp4", "a cat"}, http: http)
+               Bsky.post(@session, "this!",
+                 embed: quote,
+                 video: {"mp4", "video/mp4", "a cat"},
+                 http: http
+               )
 
       assert_received {:request, :post, upload_url, _opts}
       assert upload_url =~ "uploadBlob"

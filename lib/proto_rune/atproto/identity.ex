@@ -152,7 +152,8 @@ defmodule ProtoRune.Atproto.Identity do
   end
 
   def resolve_handle(pds_url, handle)
-      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and is_handle(handle) do
+      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and
+             is_handle(handle) do
     resolve_handle(pds_url, handle, [])
   end
 
@@ -172,9 +173,11 @@ defmodule ProtoRune.Atproto.Identity do
 
   https://docs.bsky.app/docs/api/com-atproto-identity-resolve-handle
   """
-  @spec resolve_handle(service_url(), String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
+  @spec resolve_handle(service_url(), String.t(), keyword()) ::
+          {:ok, String.t()} | {:error, term()}
   def resolve_handle(pds_url, handle, opts)
-      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and is_handle(handle) do
+      when (is_binary(pds_url) or is_struct(pds_url, Client) or is_nil(pds_url)) and
+             is_handle(handle) do
     if valid_handle?(handle) do
       pds_url
       |> resolve_handle_target()
@@ -197,7 +200,8 @@ defmodule ProtoRune.Atproto.Identity do
   defp do_resolve_handle(handle, opts) do
     if valid_handle?(handle) do
       with {:error, _} <- Cache.get_did(handle),
-           {:error, _} <- HandleResolver.resolve_dns(handle, Keyword.merge([timeout: @dns_timeout], opts)),
+           {:error, _} <-
+             HandleResolver.resolve_dns(handle, Keyword.merge([timeout: @dns_timeout], opts)),
            {:ok, did} <-
              HandleResolver.resolve_https(handle, Keyword.merge([timeout: @http_timeout], opts)) do
         Cache.put_did(handle, did)
@@ -250,7 +254,8 @@ defmodule ProtoRune.Atproto.Identity do
 
   def validate_identity(_, _), do: {:error, :invalid_format}
 
-  def verify_signature(did, message, signature) when is_binary(did) and is_binary(message) and is_binary(signature) do
+  def verify_signature(did, message, signature)
+      when is_binary(did) and is_binary(message) and is_binary(signature) do
     with {:ok, doc} <- resolve_did(did),
          {:ok, point, curve} <- SigningKey.from_did_doc(doc) do
       if SigningKey.verify(point, curve, message, signature) do

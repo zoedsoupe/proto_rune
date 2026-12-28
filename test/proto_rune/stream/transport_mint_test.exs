@@ -13,7 +13,13 @@ defmodule ProtoRune.Stream.Transport.MintTest do
 
   setup do
     {:ok, listen} =
-      :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+      :gen_tcp.listen(0, [
+        :binary,
+        packet: :raw,
+        active: false,
+        reuseaddr: true,
+        ip: {127, 0, 0, 1}
+      ])
 
     {:ok, port} = :inet.port(listen)
     parent = self()
@@ -29,7 +35,10 @@ defmodule ProtoRune.Stream.Transport.MintTest do
     {:ok, port: port, server: server}
   end
 
-  test "connects, delivers text and binary frames, answers pings, sees close", %{port: port, server: server} do
+  test "connects, delivers text and binary frames, answers pings, sees close", %{
+    port: port,
+    server: server
+  } do
     assert {:ok, conn} = Mint.connect("ws://127.0.0.1:#{port}/xrpc/subscribe", [])
 
     send_frame(server, {:text, ~s|{"x":1}|})
@@ -100,7 +109,8 @@ defmodule ProtoRune.Stream.Transport.MintTest do
 
   # server-to-client frames are unmasked; lengths below 126 fit one byte
   defp unmasked_frame(opcode, payload) do
-    <<1::size(1), 0::size(3), opcode::size(4), 0::size(1), byte_size(payload)::size(7), payload::binary>>
+    <<1::size(1), 0::size(3), opcode::size(4), 0::size(1), byte_size(payload)::size(7),
+      payload::binary>>
   end
 
   defp upgrade_response(request) do

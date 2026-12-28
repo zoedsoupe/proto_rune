@@ -7,7 +7,9 @@ defmodule ProtoRune.RichTextTest do
 
   describe "parse/1" do
     test "plain text builds no facets" do
-      assert {:ok, %RichText{text: "just plain text", facets: []}} = RichText.parse("just plain text")
+      assert {:ok, %RichText{text: "just plain text", facets: []}} =
+               RichText.parse("just plain text")
+
       assert {:ok, %RichText{text: "", facets: []}} = RichText.parse("")
     end
 

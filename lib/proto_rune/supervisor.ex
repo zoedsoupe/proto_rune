@@ -38,7 +38,9 @@ defmodule ProtoRune.Supervisor do
         finch_config(name, opts, [])
 
       finch_opts when is_list(finch_opts) ->
-        if Keyword.keyword?(finch_opts), do: finch_config(name, opts, finch_opts), else: invalid_finch()
+        if Keyword.keyword?(finch_opts),
+          do: finch_config(name, opts, finch_opts),
+          else: invalid_finch()
 
       pool_name when is_atom(pool_name) ->
         if Code.ensure_loaded?(Finch) do
@@ -83,7 +85,8 @@ defmodule ProtoRune.Supervisor do
   end
 
   defp invalid_finch do
-    {:error, {:invalid_option, :finch, "must be false, true, a pool name atom, or a keyword list"}}
+    {:error,
+     {:invalid_option, :finch, "must be false, true, a pool name atom, or a keyword list"}}
   end
 
   @impl true

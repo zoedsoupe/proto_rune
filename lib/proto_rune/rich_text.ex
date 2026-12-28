@@ -205,8 +205,11 @@ defmodule ProtoRune.RichText do
   @spec parse!(String.t()) :: t()
   def parse!(text) do
     case parse(text) do
-      {:ok, rt} -> rt
-      {:error, :invalid_input} -> raise ArgumentError, "invalid rich text input, expected a string, got: #{inspect(text)}"
+      {:ok, rt} ->
+        rt
+
+      {:error, :invalid_input} ->
+        raise ArgumentError, "invalid rich text input, expected a string, got: #{inspect(text)}"
     end
   end
 
@@ -226,7 +229,8 @@ defmodule ProtoRune.RichText do
   end
 
   defmacro sigil_f({:<<>>, _meta, [text]}, _modifiers) when is_binary(text) do
-    raise ArgumentError, "the ~f sigil does not support modifiers; use plain ~f\"...\" or ProtoRune.RichText.parse!/1"
+    raise ArgumentError,
+          "the ~f sigil does not support modifiers; use plain ~f\"...\" or ProtoRune.RichText.parse!/1"
   end
 
   defmacro sigil_f({:<<>>, _meta, _parts}, _modifiers) do

@@ -56,7 +56,8 @@ defmodule ProtoRune.Client do
   end
 
   def new(%_{} = session, opts) do
-    service = Keyword.get(opts, :service) || ProtoRune.Session.service_url(session) || @default_service
+    service =
+      Keyword.get(opts, :service) || ProtoRune.Session.service_url(session) || @default_service
 
     new_client(service, session, opts)
   end
@@ -130,11 +131,23 @@ defmodule ProtoRune.Client do
     ProtoRune.HTTPClient.request(:post, url, [body: body, headers: headers] ++ http_opts)
   end
 
-  defp http_client_request(%{method: :post, body: nil, url: url, headers: headers, http_opts: http_opts}) do
+  defp http_client_request(%{
+         method: :post,
+         body: nil,
+         url: url,
+         headers: headers,
+         http_opts: http_opts
+       }) do
     ProtoRune.HTTPClient.request(:post, url, [headers: headers] ++ http_opts)
   end
 
-  defp http_client_request(%{method: :post, body: body, url: url, headers: headers, http_opts: http_opts}) do
+  defp http_client_request(%{
+         method: :post,
+         body: body,
+         url: url,
+         headers: headers,
+         http_opts: http_opts
+       }) do
     ProtoRune.HTTPClient.request(:post, url, [json: body, headers: headers] ++ http_opts)
   end
 end
