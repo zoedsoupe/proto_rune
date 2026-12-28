@@ -163,7 +163,8 @@ defmodule ProtoRune.Atproto.Sync do
          {:ok, commit_cid} <- fetch_commit_cid(car),
          {:ok, commit} <- fetch_commit(blocks, commit_cid),
          :ok <- check_expected_did(commit, Keyword.get(opts, :did)),
-         {:ok, did_doc} <- Identity.resolve_did(commit["did"], http: Keyword.get(opts, :http, [])),
+         {:ok, did_doc} <-
+           Identity.resolve_did(commit["did"], http: Keyword.get(opts, :http, [])),
          :ok <- Commit.verify(commit, did_doc) do
       with {:ok, data_cid} <- CID.from_link(commit["data"]) do
         {:ok, %{did: commit["did"], rev: commit["rev"], data: data_cid, blocks: blocks}}

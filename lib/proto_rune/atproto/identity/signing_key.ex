@@ -92,7 +92,8 @@ defmodule ProtoRune.Atproto.Identity.SigningKey do
 
   defp extract_method(methods) do
     with %{} = method <- Enum.find(methods, &atproto_method?/1) || :missing,
-         multibase when is_binary(multibase) <- get_key(method, :public_key_multibase) || :missing,
+         multibase when is_binary(multibase) <-
+           get_key(method, :public_key_multibase) || :missing,
          {:ok, bytes} <- decode_multibase(multibase),
          {:ok, key, curve} <- extract_key(method, bytes) do
       decompress(key, curve)

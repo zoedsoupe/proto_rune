@@ -120,7 +120,8 @@ defmodule ProtoRune.XRPC do
          _method,
          _url,
          _opts
-       ), do: result
+       ),
+       do: result
 
   defp should_refresh_after_401?(client, response, opts) do
     not is_nil(client.session) and

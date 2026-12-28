@@ -394,7 +394,9 @@ defmodule ProtoRune.Atproto.RepoTest do
       assert {:ok, %{"records" => []}} =
                Repo.list_records(
                  @session,
-                 %{repo: "did:plc:test", collection: "app.bsky.feed.post"}, http: http)
+                 %{repo: "did:plc:test", collection: "app.bsky.feed.post"},
+                 http: http
+               )
 
       assert_received {:request, :get, _url, opts}
       assert auth_header(opts) == "Bearer token123"

@@ -246,7 +246,9 @@ defmodule ProtoRune.Atproto.OAuthTest do
                OAuth.exchange_code(
                  client,
                  pending,
-                 %{"state" => pending.state, "error" => "access_denied"}, http: http)
+                 %{"state" => pending.state, "error" => "access_denied"},
+                 http: http
+               )
     end
 
     test "propagates token endpoint errors", %{client: client, http: http} do
