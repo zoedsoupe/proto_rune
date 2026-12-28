@@ -24,18 +24,19 @@ defmodule ProtoRune.HTTPClient.SSRF do
       Identity.resolve_did(did, http: [refuse_private_addresses: true])
       Identity.resolve_did(did, http: [instance: MyApp.ProtoRune])
 
-  ## Known gaps
+  ## Address handling
 
-  * The lookup asks for A records only, so a host that publishes only an
-    AAAA answer resolves to nothing here and is refused as unreachable.
-    Literal IP hosts (v4 and v6) are classified directly instead.
-  * The name is resolved twice, once here and once when Finch opens the
-    connection, so a name whose answer changes between the two checks an
-    address here and connects somewhere else. Pinning the connection to
-    the checked address closes it and is not done: Finch does not expose
-    the resolved address to the TLS layer.
-  * There is no cap on the response size here; the fetches read bodies
-    that are DID documents, and `ProtoRune.HTTPClient` bounds nothing.
+  * A host name is resolved for both `A` and `AAAA` records (literal v4 and
+    v6 hosts are classified directly), and the checked addresses are handed
+    to the adapter as `:resolved_addresses`. A pinned adapter, such as
+    `ProtoRune.HTTPClient.Adapters.PinnedMint`, connects to those exact
+    addresses, so a name whose answer changes between the check and the
+    connection cannot redirect the socket elsewhere.
+  * The unpinned `:httpc` and Finch adapters ignore `:resolved_addresses`
+    and resolve the name again themselves. Use the pinned adapter when the
+    no-TOCTOU guarantee matters.
+  * SSRF itself does not cap the response size; the pinned adapter enforces
+    its `:max_body_bytes` limit.
 
   See the [ATProto OAuth SSRF guidance](https://atproto.com/specs/oauth#ssrf).
 
@@ -60,6 +61,7 @@ defmodule ProtoRune.HTTPClient.SSRF do
   """
 
   alias ProtoRune.HTTPClient
+  alias ProtoRune.HTTPClient.Address
 
   @max_redirects 3
 
@@ -77,13 +79,15 @@ defmodule ProtoRune.HTTPClient.SSRF do
           {:ok, %{status: pos_integer(), headers: [{String.t(), String.t()}], body: term()}}
           | {:error, term()}
   def get(url, opts \\ []) when is_binary(url) do
+    # Fresh validation only: never trust addresses supplied by the caller.
+    opts = Keyword.delete(opts, :resolved_addresses)
     {refuse, opts} = Keyword.pop(opts, :refuse_private_addresses)
     uri = URI.parse(url)
 
     with {:ok, refuse} <- guard_enabled(refuse, opts),
          :ok <- check_scheme(uri),
-         :ok <- check_address(uri.host, refuse) do
-      follow(uri, opts, refuse, @max_redirects)
+         {:ok, addresses} <- resolve_addresses(uri.host, refuse, opts) do
+      follow(uri, put_addresses(opts, addresses), refuse, @max_redirects)
     end
   end
 
@@ -119,8 +123,8 @@ defmodule ProtoRune.HTTPClient.SSRF do
     location = HTTPClient.get_header(resp.headers, "location")
 
     with {:ok, target} <- absolute_https(location, status),
-         :ok <- check_address(target.host, refuse) do
-      follow(target, opts, refuse, hops - 1)
+         {:ok, addresses} <- resolve_addresses(target.host, refuse, opts) do
+      follow(target, put_addresses(opts, addresses), refuse, hops - 1)
     end
   end
 
@@ -143,56 +147,14 @@ defmodule ProtoRune.HTTPClient.SSRF do
   defp check_scheme(%URI{scheme: "https"}), do: :ok
   defp check_scheme(_uri), do: {:error, :insecure_scheme}
 
-  defp check_address(_host, false), do: :ok
-  defp check_address(host, true) when host in [nil, ""], do: {:error, :nxdomain}
+  # The guard is off: keep the caller's options untouched and let the adapter
+  # do whatever it normally does.
+  defp resolve_addresses(_host, false, _opts), do: {:ok, nil}
 
-  defp check_address(host, true) when is_binary(host) do
-    name = String.trim(host, "[]")
-
-    case :inet.parse_address(String.to_charlist(name)) do
-      {:ok, address} -> classify(address)
-      {:error, _} -> resolve_and_classify(host)
-    end
+  defp resolve_addresses(host, true, opts) do
+    Address.resolve(host, Keyword.put(opts, :refuse_private_addresses, true))
   end
 
-  defp classify(address) do
-    if public?(address), do: :ok, else: {:error, :forbidden_address}
-  end
-
-  # Every resolved address must be public: a mixed answer reaches something private.
-  defp resolve_and_classify(host) do
-    case :inet_res.lookup(String.to_charlist(host), :in, :a) do
-      [] -> {:error, :nxdomain}
-      addresses -> if Enum.all?(addresses, &public?/1), do: :ok, else: {:error, :forbidden_address}
-    end
-  end
-
-  defp public?({0, _, _, _}), do: false
-  defp public?({10, _, _, _}), do: false
-  defp public?({100, a, _, _}) when a in 64..127, do: false
-  defp public?({127, _, _, _}), do: false
-  defp public?({169, 254, _, _}), do: false
-  defp public?({172, a, _, _}) when a in 16..31, do: false
-  defp public?({192, 0, 0, _}), do: false
-  defp public?({192, 0, 2, _}), do: false
-  defp public?({192, 168, _, _}), do: false
-  defp public?({198, 18, _, _}), do: false
-  defp public?({198, 51, 100, _}), do: false
-  defp public?({203, 0, 113, _}), do: false
-  defp public?({224, _, _, _}), do: false
-  defp public?({240, _, _, _}), do: false
-  defp public?({_, _, _, _}), do: true
-
-  defp public?({0, 0, 0, 0, 0, 0, 0, 0}), do: false
-  defp public?({0, 0, 0, 0, 0, 0, 0, 1}), do: false
-
-  # v4-mapped and v4-compatible v6 answers are the v4 they name
-  defp public?({0, 0, 0, 0, 0, w, a, b}) when w in [0, 0xFFFF] do
-    public?({div(a, 0x100), rem(a, 0x100), div(b, 0x100), rem(b, 0x100)})
-  end
-
-  defp public?({0xFE80, _, _, _, _, _, _, _}), do: false
-  defp public?({w, _, _, _, _, _, _, _}) when w in 0xFC00..0xFDFF, do: false
-  defp public?({0x2001, 0xDB8, _, _, _, _, _, _}), do: false
-  defp public?({_, _, _, _, _, _, _, _}), do: true
+  defp put_addresses(opts, nil), do: opts
+  defp put_addresses(opts, addresses), do: Keyword.put(opts, :resolved_addresses, addresses)
 end

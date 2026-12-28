@@ -36,7 +36,8 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
             "169.254.169.254",
             "100.64.0.1",
             "0.0.0.0",
-            "224.0.0.1"
+            "224.0.0.1",
+            "255.255.255.255"
           ] do
         http = fake_http(fn _m, _url, _opts -> flunk("request issued for #{host}") end)
 
@@ -47,7 +48,7 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
     end
 
     test "classifies literal ipv6 hosts" do
-      for host <- ["[::1]", "[fe80::1]", "[fc00::1]", "[fd12::1]", "[::ffff:127.0.0.1]"] do
+      for host <- ["[::1]", "[fe80::1]", "[fc00::1]", "[fd12::1]", "[ff02::1]", "[::ffff:127.0.0.1]"] do
         http = fake_http(fn _m, _url, _opts -> flunk("request issued for #{host}") end)
 
         assert {:error, :forbidden_address} =
@@ -142,6 +143,58 @@ defmodule ProtoRune.HTTPClient.SSRFTest do
       http = router(%{"https://93.184.216.34/doc" => redirect})
 
       assert {:error, :too_many_redirects} = SSRF.get("https://93.184.216.34/doc", http)
+    end
+  end
+
+  describe "hostname resolution" do
+    test "resolves both A and AAAA records and passes the checked addresses to the adapter" do
+      test_pid = self()
+      ipv4 = {93, 184, 216, 34}
+      ipv6 = {0x2606, 0x2800, 0x220, 1, 0x248, 0x1893, 0x25C8, 0x1946}
+
+      resolver = fn host ->
+        assert host == "alice.test"
+        {:ok, [ipv4, ipv6]}
+      end
+
+      http =
+        fake_http(fn :get, _url, opts ->
+          send(test_pid, {:resolved_addresses, opts[:resolved_addresses]})
+          @ok
+        end)
+
+      assert {:ok, %{status: 200}} =
+               SSRF.get("https://alice.test/doc",
+                 refuse_private_addresses: true,
+                 dns_resolver: resolver,
+                 adapter: ProtoRune.FakeAdapter,
+                 handler: http[:handler],
+                 retry: false
+               )
+
+      assert_received {:resolved_addresses, addresses}
+      assert Enum.sort_by(addresses, &:inet.ntoa/1) == Enum.sort_by([ipv4, ipv6], &:inet.ntoa/1)
+    end
+
+    test "refuses a hostname when any A or AAAA answer is private" do
+      resolver = fn _host -> {:ok, [{93, 184, 216, 34}, {0xFC00, 0, 0, 0, 0, 0, 0, 1}]} end
+      http = fake_http(fn _m, _u, _opts -> flunk("request issued") end)
+
+      assert {:error, :forbidden_address} =
+               SSRF.get(
+                 "https://alice.test/doc",
+                 [refuse_private_addresses: true, dns_resolver: resolver] ++ http
+               )
+    end
+
+    test "returns nxdomain when both address families have no answers" do
+      http = fake_http(fn _m, _u, _opts -> flunk("request issued") end)
+
+      assert {:error, :nxdomain} =
+               SSRF.get(
+                 "https://alice.test/doc",
+                 [refuse_private_addresses: true, dns_resolver: fn _ -> {:ok, []} end] ++ http
+               )
     end
   end
 end
