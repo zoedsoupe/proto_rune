@@ -38,6 +38,7 @@ defmodule ProtoRune.MixProject do
   defp deps do
     [
       {:finch, "~> 0.24", optional: true},
+      {:mint, "~> 1.8"},
       {:mint_web_socket, "~> 1.0"},
       {:telemetry, "~> 1.4"},
       {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
@@ -96,6 +97,7 @@ defmodule ProtoRune.MixProject do
           ProtoRune.HTTPClient.Adapter,
           ProtoRune.HTTPClient.Adapters.Httpc,
           ProtoRune.HTTPClient.Adapters.Finch,
+          ProtoRune.HTTPClient.Adapters.PinnedMint,
           ProtoRune.HTTPClient.SSRF
         ],
         "Authentication & OAuth": [
